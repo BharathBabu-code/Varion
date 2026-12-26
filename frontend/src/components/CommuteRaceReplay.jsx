@@ -12,6 +12,10 @@ function getModeEmoji(mode) {
       return '🛺';
     case 'walk':
       return '🚶';
+    case 'bike':
+      return '🏍️';
+    case 'car':
+      return '🚗';
     case 'cab':
     default:
       return '🚕';
@@ -25,9 +29,11 @@ function getModeColor(mode) {
     case 'bus':
       return 'var(--mode-bus)';
     case 'auto':
+    case 'bike':
       return 'var(--mode-auto)';
     case 'walk':
       return 'var(--mode-walk)';
+    case 'car':
     case 'cab':
     default:
       return 'var(--mode-cab)';
@@ -41,7 +47,9 @@ function getModeBg(mode) {
     case 'bus':
       return 'var(--mode-bus-bg)';
     case 'auto':
+    case 'bike':
       return 'var(--mode-auto-bg)';
+    case 'car':
     case 'cab':
     default:
       return 'var(--mode-cab-bg)';
@@ -144,7 +152,10 @@ export default function CommuteRaceReplay({ routes }) {
 
   return (
     <div className="d-flex flex-column gap-3">
-      <div className="d-flex align-items-center justify-content-end">
+      <div className="d-flex align-items-center justify-content-between">
+        <h6 className="mb-0 fw-bold text-heading-cc brand-font">
+          Fastest Route Comparison
+        </h6>
         <span
           className="fw-bold text-heading-cc metric-value"
           style={{ fontSize: '0.88rem' }}

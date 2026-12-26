@@ -21,6 +21,7 @@ import CommuteRaceReplay from './components/CommuteRaceReplay';
 import DisruptionFeed from './components/DisruptionFeed';
 import DistributionChart from './components/DistributionChart';
 import RouteComparisonCards from './components/RouteComparisonCards';
+import VarionMascot from './components/VarionMascot';
 
 function getISTClockString(date = new Date()) {
   return new Intl.DateTimeFormat('en-IN', {
@@ -93,6 +94,7 @@ export default function App() {
 
   const [simData, setSimData] = useState(null);
   const [selectedRouteIndex, setSelectedRouteIndex] = useState(0);
+  const [personalVehicleType, setPersonalVehicleType] = useState('car');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -159,8 +161,14 @@ export default function App() {
           priority_mode: p,
           iterations: 5000,
         });
-        setSimData(result);
-        setSelectedRouteIndex(result.recommended_route_index ?? 0);
+        const appliedRoutes = result.routes.map((rt) =>
+          rt.is_personal_vehicle && rt.personal_variants?.[personalVehicleType]
+            ? { ...rt, ...rt.personal_variants[personalVehicleType] }
+            : rt
+        );
+        const reranked = rerankRoutesForPriority({ ...result, routes: appliedRoutes }, p);
+        setSimData(reranked);
+        setSelectedRouteIndex(reranked.recommended_route_index ?? 0);
       } catch (err) {
         setError(err.message);
       } finally {
@@ -236,6 +244,23 @@ export default function App() {
     }
   };
 
+  const handleTogglePersonalVehicle = (vehicleType) => {
+    setPersonalVehicleType(vehicleType);
+    if (!simData?.routes?.length) return;
+    const swapped = simData.routes.map((r) => {
+      if (r.is_personal_vehicle && r.personal_variants?.[vehicleType]) {
+        return {
+          ...r,
+          ...r.personal_variants[vehicleType],
+        };
+      }
+      return r;
+    });
+    const updated = rerankRoutesForPriority({ ...simData, routes: swapped }, priorityMode);
+    setSimData(updated);
+    setSelectedRouteIndex(updated.recommended_route_index ?? 0);
+  };
+
   const selectedRoute = simData?.routes?.[selectedRouteIndex] || simData?.routes?.[0];
   const recommendedRoute =
     simData?.routes?.[simData?.recommended_route_index ?? 0] || simData?.routes?.[0];
@@ -255,6 +280,16 @@ export default function App() {
     const wAttr = simData?.weather_scenario || 'clear';
     document.documentElement.setAttribute('data-weather', wAttr);
   }, [simData?.weather_scenario]);
+
+  const handleScrollToChat = () => {
+    const el = document.getElementById('varion-ai-chat');
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      setTimeout(() => {
+        document.getElementById('varion-chat-input')?.focus();
+      }, 400);
+    }
+  };
 
   return (
     <div className="pb-5">
@@ -680,6 +715,8 @@ export default function App() {
                   routes={simData.routes}
                   selectedRouteIndex={selectedRouteIndex}
                   onSelectRoute={setSelectedRouteIndex}
+                  personalVehicleType={personalVehicleType}
+                  onTogglePersonalVehicle={handleTogglePersonalVehicle}
                 />
 
                 {/* 3. Trip Predictability Chart */}
@@ -766,6 +803,8 @@ export default function App() {
           </Col>
         </Row>
       </Container>
+
+      <VarionMascot simData={simData} onOpenChat={handleScrollToChat} />
     </div>
   );
 }

@@ -192,7 +192,7 @@ class VarionTests(TestCase):
         routes = cost_resp.json()["routes"]
         rec = next(r for r in routes if r["is_recommended"])
         self.assertEqual(rec["total_cost_inr"], min(r["total_cost_inr"] for r in routes))
-        self.assertIn("1. Take", rec["mode_steps_summary"])
+        self.assertTrue(rec["mode_steps_summary"].startswith("1. "))
 
     def test_late_start_time_warning_and_auto_weather(self):
         """Verify late start time triggers warning + alternatives and auto weather populates weather_info."""
@@ -401,6 +401,30 @@ class VarionTests(TestCase):
             self.assertEqual(a["p95_min"], b["p95_min"])
             self.assertEqual(a["total_distance_km"], b["total_distance_km"])
             self.assertEqual(a["total_cost_inr"], b["total_cost_inr"])
+
+    def test_personal_vehicle_option_and_walk_only_exclusion(self):
+        """Personal Car/Bike option must appear with toll-only cost on road trips and be hidden on T1->T2 walk-only."""
+        future_deadline = (timezone.now() + timedelta(hours=3)).isoformat()
+        # Road trip with E-City Flyover toll: Car ₹65, Bike ₹25
+        r_ec = self.client.post(
+            reverse("simulate-commute"),
+            data={"origin_slug": "electronic-city", "destination_slug": "mg-road", "hard_deadline": future_deadline, "weather_scenario": "clear"},
+            format="json",
+        ).json()
+        pv = next((r for r in r_ec["routes"] if r.get("is_personal_vehicle")), None)
+        self.assertIsNotNone(pv)
+        self.assertEqual(pv["personal_variants"]["car"]["total_cost_inr"], 65)
+        self.assertEqual(pv["personal_variants"]["bike"]["total_cost_inr"], 25)
+        self.assertLess(pv["personal_variants"]["bike"]["p50_min"], pv["personal_variants"]["car"]["p50_min"])
+
+        # Walk-only trip (Airport T1 -> T2) must NOT include personal vehicle
+        r_walk = self.client.post(
+            reverse("simulate-commute"),
+            data={"origin_slug": "airport-t1", "destination_slug": "airport-t2", "hard_deadline": future_deadline, "weather_scenario": "clear"},
+            format="json",
+        ).json()
+        self.assertFalse(any(r.get("is_personal_vehicle") for r in r_walk["routes"]))
+
 
 
 

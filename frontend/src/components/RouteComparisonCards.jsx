@@ -20,8 +20,12 @@ export default function RouteComparisonCards({
   routes,
   selectedRouteIndex,
   onSelectRoute,
+  personalVehicleType = 'car',
+  onTogglePersonalVehicle,
 }) {
   if (!routes?.length) return null;
+
+  const colMd = routes.length === 4 ? 6 : routes.length === 2 ? 6 : 4;
 
   return (
     <Row className="g-3">
@@ -35,7 +39,7 @@ export default function RouteComparisonCards({
         const hasSurge = route.fare_range_display?.includes('–');
 
         return (
-          <Col key={route.strategy_key} xs={12} md={routes.length === 2 ? 6 : 4}>
+          <Col key={route.strategy_key} xs={12} md={colMd}>
             <div
               role="button"
               tabIndex={0}
@@ -92,10 +96,45 @@ export default function RouteComparisonCards({
                     </div>
                   </div>
 
-                  {!route.is_recommended && (
+                  {!route.is_recommended && !route.is_personal_vehicle && (
                     <Badge bg="" className={`${riskClass} d-flex align-items-center gap-1 px-2 py-1`} style={{ fontSize: '0.68rem' }}>
                       <ShieldAlert size={11} strokeWidth={1.75} /> {Math.round(lateRiskPct)}% Miss Risk
                     </Badge>
+                  )}
+
+                  {route.is_personal_vehicle && onTogglePersonalVehicle && (
+                    <div
+                      className="d-flex rounded-pill p-0.5"
+                      style={{
+                        background: 'var(--bg-subcard)',
+                        border: '1px solid var(--border-subtle)',
+                        padding: '2px',
+                        gap: '2px',
+                      }}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      {['car', 'bike'].map((vType) => {
+                        const active = personalVehicleType === vType;
+                        return (
+                          <button
+                            key={vType}
+                            type="button"
+                            onClick={() => onTogglePersonalVehicle(vType)}
+                            className="btn btn-sm rounded-pill px-2 py-0"
+                            style={{
+                              fontSize: '0.68rem',
+                              fontWeight: 600,
+                              border: 'none',
+                              background: active ? 'var(--accent-gradient)' : 'transparent',
+                              color: active ? '#ffffff' : 'var(--text-secondary)',
+                              lineHeight: '1.7',
+                            }}
+                          >
+                            {vType === 'car' ? 'Car' : 'Bike'}
+                          </button>
+                        );
+                      })}
+                    </div>
                   )}
                 </div>
 
@@ -110,11 +149,11 @@ export default function RouteComparisonCards({
                   style={{ borderColor: 'var(--border-subtle)' }}
                 >
                   <div className="col-4">
-                    <div className="text-muted-cc" style={{ fontSize: '0.7rem' }}>Typical (P50)</div>
+                    <div className="text-muted-cc" style={{ fontSize: '0.7rem' }}>Typical</div>
                     <div className="metric-value fs-5 text-heading-cc">{Math.round(route.p50_min)}m</div>
                   </div>
                   <div className="col-4">
-                    <div className="text-muted-cc" style={{ fontSize: '0.7rem' }}>Heavy (P95)</div>
+                    <div className="text-muted-cc" style={{ fontSize: '0.7rem' }}>Heavy Traffic</div>
                     <div
                       className="metric-value fs-5"
                       style={{
@@ -138,6 +177,11 @@ export default function RouteComparisonCards({
                           Surge Est.
                         </Badge>
                       )}
+                      {route.is_personal_vehicle && route.fuel_note && (
+                        <span className="text-muted-cc mt-1" style={{ fontSize: '0.62rem', lineHeight: 1.2 }}>
+                          {route.fuel_note}
+                        </span>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -154,7 +198,7 @@ export default function RouteComparisonCards({
                 </div>
                 {route.transfer_wait_min > 0 && (
                   <div className="text-muted-cc mt-1" style={{ fontSize: '0.71rem' }}>
-                    Includes ~{Math.round(route.transfer_wait_min)} min transfer / boarding wait
+                    Includes ~{Math.round(route.transfer_wait_min)} min pickup / waiting time
                   </div>
                 )}
                 {route.weather_delay_min > 0 && (

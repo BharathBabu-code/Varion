@@ -15,7 +15,7 @@ export default function CommuteAssistant({ simData }) {
   const [messages, setMessages] = useState([
     {
       role: 'assistant',
-      text: 'Hi! I am your live Varion AI Agent. I automatically read your IST clock, trip distance, travel times, and Bengaluru traffic advisories. Ask me anything!',
+      text: 'Hi! I’m Varion, your live Bengaluru commute buddy. I automatically read your IST clock, trip distance, travel times, weather, and traffic advisories. Ask me anything!',
     },
   ]);
   const [loading, setLoading] = useState(false);
@@ -70,11 +70,11 @@ export default function CommuteAssistant({ simData }) {
   };
 
   return (
-    <div className="cc-card p-3 p-md-4">
+    <div id="varion-ai-chat" className="cc-card p-3 p-md-4">
       <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
         <div className="d-flex align-items-center gap-2">
           <Bot size={18} className="text-accent-cc" />
-          <h6 className="mb-0 fw-bold text-heading-cc">Live AI Commute Agent</h6>
+          <h6 className="mb-0 fw-bold text-heading-cc">Chat with Varion</h6>
         </div>
         <div className="d-flex align-items-center gap-2 flex-wrap">
           <Badge bg="" className="zone-pill d-flex align-items-center gap-1 px-2 py-1">
@@ -160,6 +160,7 @@ export default function CommuteAssistant({ simData }) {
         className="d-flex gap-2"
       >
         <Form.Control
+          id="varion-chat-input"
           type="text"
           value={question}
           onChange={(e) => setQuestion(e.target.value)}

@@ -37,8 +37,34 @@ MODE_DISPLAY_NAME = {
     "metro": "Namma Metro",
     "bus": "BMTC Bus",
     "walk": "Walk",
+    "car": "Personal Car",
+    "bike": "Two-Wheeler",
     "transfer_wait": "Transfer Wait",
 }
+
+
+def _compute_personal_tolls(path: List[CorridorSegment]) -> Tuple[int, int, str]:
+    """
+    Compute actual toll tax only (excluding fuel charges) along a road path:
+    - Electronic City Elevated Flyover: Car ₹65 | Two-Wheeler ₹25 (NHAI July 2026)
+    - NH-44 Sadahalli Airport Toll: Car ₹120 | Two-Wheeler ₹0 (exempt)
+    """
+    car_toll = 0
+    bike_toll = 0
+    notes = []
+    for seg in path:
+        lbl = (seg.label or "").lower()
+        if "₹65 toll" in lbl or "elevated" in lbl and "electronic city" in lbl:
+            car_toll += 65
+            bike_toll += 25
+            notes.append("E-City Flyover toll")
+        elif "₹120 toll" in lbl or "nh44" in lbl or "bellary rd" in lbl or "mekhri–hebbal" in lbl or "via hebbal" in lbl:
+            if seg.origin.slug in ("airport-t1", "airport-t2") or seg.destination.slug in ("airport-t1", "airport-t2"):
+                if "budigere" not in lbl and "hennur" not in lbl:
+                    car_toll += 120
+                    notes.append("Sadahalli NH-44 toll")
+    note_str = f"Fuel excluded • Incl. {', '.join(dict.fromkeys(notes))}" if notes else "Fuel charges excluded • ₹0 toll"
+    return car_toll, bike_toll, note_str
 
 TECH_HUB_ZONES = {"whitefield", "marathahalli", "electronic_city", "silk_board"}
 CORRIDOR_RHO = 0.60  # Gaussian copula correlation across adjacent road segments
@@ -453,17 +479,47 @@ class MonteCarloEngine:
 
         return np.clip(samples, 0.5, 360.0)
 
-    def _sample_transfer_wait(self, to_mode: str) -> np.ndarray:
-        """Synthetic stochastic transfer/security/headway wait when switching modes."""
+    def _sample_transfer_wait(
+        self, to_mode: str, weather_factor: float = 0.0, is_initial: bool = False
+    ) -> np.ndarray:
+        """
+        Stochastic pickup/boarding/transfer wait (in minutes).
+        Rain increases wait times for cab, auto, and bus (metro is immune).
+        """
+        if to_mode == "walk":
+            return np.zeros(self.iterations)
+
         if to_mode == "metro":
+            if is_initial:
+                return self.rng.uniform(2.5, 5.5, size=self.iterations)
             base_wait = self.rng.uniform(3.0, 7.0, size=self.iterations)
             missed = self.rng.random(self.iterations) < 0.08
             return base_wait + np.where(missed, self.rng.exponential(4.0, size=self.iterations), 0.0)
+
+        # Rain slows cab/auto pickups and bus headways (1.0x clear, 1.35x drizzle, 1.85x heavy rain)
+        if weather_factor >= 0.6:
+            rain_mult = 1.85
+        elif weather_factor > 0:
+            rain_mult = 1.35
+        else:
+            rain_mult = 1.0
+
         if to_mode == "bus":
-            base_wait = self.rng.uniform(3.0, 9.0, size=self.iterations)
+            if is_initial:
+                return self.rng.uniform(4.0, 11.0, size=self.iterations) * rain_mult
+            base_wait = self.rng.uniform(3.0, 9.0, size=self.iterations) * rain_mult
             missed = self.rng.random(self.iterations) < 0.10
             return base_wait + np.where(missed, self.rng.exponential(5.0, size=self.iterations), 0.0)
-        return self.rng.uniform(2.0, 5.0, size=self.iterations)
+
+        if to_mode == "cab":
+            if is_initial:
+                return self.rng.uniform(3.0, 8.0, size=self.iterations) * rain_mult
+            return self.rng.uniform(2.0, 5.0, size=self.iterations) * rain_mult
+
+        # auto
+        if is_initial:
+            return self.rng.uniform(2.0, 6.0, size=self.iterations) * rain_mult
+        return self.rng.uniform(2.0, 5.0, size=self.iterations) * rain_mult
 
     def simulate(
         self,
@@ -528,6 +584,7 @@ class MonteCarloEngine:
             )
 
         raw_route_arrays = []
+        raw_initial_wait_arrays = []
         route_payloads = []
 
         for strategy_key, label, path in candidates:
@@ -538,14 +595,23 @@ class MonteCarloEngine:
             legs_summary = []
             total_distance_km = 0.0
             total_transfer_wait_min = 0.0
+            initial_wait_samples = np.zeros(self.iterations)
             route_geometry: List[List[float]] = []
 
             for i, seg in enumerate(path):
-                # Inject synthetic transfer penalty when switching modes (fixes ghost transfer_wait)
-                if i > 0 and path[i - 1].mode != seg.mode:
-                    wait_samples = self._sample_transfer_wait(seg.mode)
+                # Add first-leg pickup/boarding wait OR mid-trip mode-switch transfer wait
+                if i == 0:
+                    init_wait = self._sample_transfer_wait(seg.mode, weather_factor=weather_factor, is_initial=True)
+                    clear_init_wait = self._sample_transfer_wait(seg.mode, weather_factor=0.0, is_initial=True)
+                    initial_wait_samples = init_wait
+                    segment_samples_list.append(init_wait)
+                    clear_samples_list.append(clear_init_wait)
+                    total_transfer_wait_min += float(np.percentile(init_wait, 50))
+                elif path[i - 1].mode != seg.mode:
+                    wait_samples = self._sample_transfer_wait(seg.mode, weather_factor=weather_factor, is_initial=False)
+                    clear_wait_samples = self._sample_transfer_wait(seg.mode, weather_factor=0.0, is_initial=False)
                     segment_samples_list.append(wait_samples)
-                    clear_samples_list.append(wait_samples)
+                    clear_samples_list.append(clear_wait_samples)
                     total_transfer_wait_min += float(np.percentile(wait_samples, 50))
 
                 alert_mult, matched_alerts = self._get_active_alert_multiplier(seg, active_alerts)
@@ -598,6 +664,7 @@ class MonteCarloEngine:
             total_samples = np.sum(np.vstack(segment_samples_list), axis=0)
             clear_total_samples = np.sum(np.vstack(clear_samples_list), axis=0)
             raw_route_arrays.append(total_samples)
+            raw_initial_wait_arrays.append(initial_wait_samples)
 
             p50 = float(np.percentile(total_samples, 50))
             mean_val = float(np.mean(total_samples))
@@ -685,6 +752,113 @@ class MonteCarloEngine:
         if filtered_indices:
             route_payloads = [route_payloads[i] for i in filtered_indices]
             raw_route_arrays = [raw_route_arrays[i] for i in filtered_indices]
+            raw_initial_wait_arrays = [raw_initial_wait_arrays[i] for i in filtered_indices]
+            candidates = [candidates[i] for i in filtered_indices]
+
+        # Add Personal Vehicle option (Car / Two-Wheeler toggle) unless trip is walk-only
+        is_walk_only = (
+            len(route_payloads) == 1
+            and all(l["mode"] == "walk" for l in route_payloads[0]["legs"])
+        )
+        if not is_walk_only:
+            cab_idx = next(
+                (i for i, r in enumerate(route_payloads) if r["strategy_key"] in ("direct_cab", "direct_road")),
+                None,
+            )
+            if cab_idx is not None:
+                base_cab = route_payloads[cab_idx]
+                cab_path = candidates[cab_idx][2]
+                cab_samples = raw_route_arrays[cab_idx]
+                car_toll, bike_toll, car_note = _compute_personal_tolls(cab_path)
+                bike_note = (
+                    car_note.replace("Sadahalli NH-44 toll", "NH-44 two-wheeler exempt")
+                    if "Sadahalli" in car_note
+                    else car_note
+                )
+
+                # Personal vehicle has ZERO waiting time (subtract cab pickup wait!)
+                car_samples = np.clip(cab_samples - raw_initial_wait_arrays[cab_idx], 1.0, 360.0)
+                bike_samples = np.clip(car_samples * 0.84, 1.0, 360.0)
+
+                def _make_personal_variant(v_mode: str, v_name: str, v_samples: np.ndarray, v_toll: int, v_note: str):
+                    vp50 = float(np.percentile(v_samples, 50))
+                    vp80 = float(np.percentile(v_samples, 80))
+                    vp95 = float(np.percentile(v_samples, 95))
+                    vmean = float(np.mean(v_samples))
+                    vtgt = float(np.percentile(v_samples, tol_pct))
+                    vdep = deadline_ist - timedelta(minutes=vtgt)
+                    vwin = vdep - timedelta(minutes=10)
+                    vmins_dep = (vdep - now_ist).total_seconds() / 60.0
+                    if vmins_dep < 0:
+                        v_adv = f"Leave immediately! Optimal buffer ({vtgt:.0f}m) already passed {abs(vmins_dep):.0f}m ago."
+                    elif vmins_dep <= 20:
+                        v_adv = f"Leave within {vmins_dep:.0f} mins ({format_ist_datetime(vdep, now_ist)})."
+                    else:
+                        hw = int(vmins_dep // 60)
+                        rm = int(round(vmins_dep % 60))
+                        ws = f"{hw}h {rm}m" if hw > 0 else f"{rm}m"
+                        v_adv = f"Optimal window: {vwin.strftime('%I:%M %p')} – {format_ist_datetime(vdep, now_ist)} (in {ws})."
+                    return {
+                        "vehicle_type": v_mode,
+                        "name": v_name,
+                        "mode_steps_summary": f"1. Drive your {v_name} from {origin.name} to {destination.name} (~{round(vp50)} min)",
+                        "total_distance_km": base_cab["total_distance_km"],
+                        "total_cost_inr": v_toll,
+                        "fare_range_display": f"₹{v_toll}" if v_toll > 0 else "₹0 (Toll-Free)",
+                        "fuel_note": v_note,
+                        "p50_min": round(vp50, 1),
+                        "p80_min": round(vp80, 1),
+                        "p95_min": round(vp95, 1),
+                        "target_buffer_min": round(vtgt, 1),
+                        "mean_min": round(vmean, 1),
+                        "std_min": round(float(np.std(v_samples)), 1),
+                        "late_probability_on_average_departure_pct": round(float(np.mean(v_samples > vmean) * 100.0), 1),
+                        "late_probability_if_leaving_now_pct": round(float(np.mean(v_samples > minutes_until_deadline) * 100.0), 1),
+                        "late_probability_from_planned_start_pct": round(
+                            100.0 if available_from_start_min <= 0 else float(np.mean(v_samples > available_from_start_min) * 100.0), 1
+                        ),
+                        "can_make_from_planned_start": available_from_start_min >= vtgt,
+                        "recommended_latest_departure_iso": vdep.isoformat(),
+                        "recommended_latest_departure_display": format_ist_datetime(vdep, now_ist),
+                        "departure_advice": v_adv,
+                        "minutes_until_recommended_departure": round(vmins_dep, 1),
+                        "legs": [
+                            {
+                                "segment_id": f"pv-{v_mode}",
+                                "mode": v_mode,
+                                "label": f"{v_name}: {origin.name} → {destination.name}",
+                                "origin_name": origin.name,
+                                "destination_name": destination.name,
+                                "distance_km": base_cab["total_distance_km"],
+                                "cost_inr": v_toll,
+                                "p50_min": round(vp50, 1),
+                                "p95_min": round(vp95, 1),
+                                "weather_multiplier": base_cab["legs"][0]["weather_multiplier"] if base_cab["legs"] else 1.0,
+                                "alert_multiplier": base_cab["legs"][0]["alert_multiplier"] if base_cab["legs"] else 1.0,
+                                "active_alerts": base_cab["legs"][0]["active_alerts"] if base_cab["legs"] else [],
+                            }
+                        ],
+                    }
+
+                car_var = _make_personal_variant("car", "Personal Car", car_samples, car_toll, car_note)
+                bike_var = _make_personal_variant("bike", "Two-Wheeler", bike_samples, bike_toll, bike_note)
+
+                personal_payload = {
+                    **car_var,
+                    "strategy_key": "personal_vehicle",
+                    "is_personal_vehicle": True,
+                    "transfer_wait_min": 0.0,
+                    "weather_delay_min": base_cab["weather_delay_min"],
+                    "late_probability_at_target_pct": round(100.0 - tol_pct, 1),
+                    "departure_status": base_cab["departure_status"],
+                    "geometry": base_cab["geometry"],
+                    "personal_variants": {
+                        "car": car_var,
+                        "bike": bike_var,
+                    },
+                }
+                route_payloads.append(personal_payload)
+                raw_route_arrays.append(car_samples)
 
         all_concat = np.concatenate(raw_route_arrays)
         min_x = max(5.0, float(np.percentile(all_concat, 0.5)) - 2.0)

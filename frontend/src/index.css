@@ -432,3 +432,55 @@ h1, h2, h3, h4, .brand-font {
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
 }
+
+/* Floating Varion Mascot & Cloud Speech Bubble */
+@keyframes varionFloat {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+.varion-mascot-btn {
+  cursor: pointer;
+  animation: varionFloat 3.4s ease-in-out infinite;
+  transition: transform 0.2s ease;
+}
+
+.varion-mascot-btn:hover {
+  transform: scale(1.06);
+}
+
+.varion-mascot-img {
+  width: 72px;
+  height: 72px;
+  object-fit: cover;
+  border-radius: 50%;
+  border: 2.5px solid var(--accent-primary);
+  box-shadow: 0 8px 24px -6px rgba(15, 23, 42, 0.55), 0 0 18px var(--pill-active-bg);
+  background: var(--bg-canvas);
+}
+
+.varion-cloud-bubble {
+  background: var(--bg-surface-elevated);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1.5px solid var(--border-glow);
+  border-radius: 26px 26px 6px 26px;
+  box-shadow: var(--specular-top), 0 14px 36px -14px rgba(15, 23, 42, 0.45);
+  margin-right: 10px;
+}
+
+.varion-cloud-tail {
+  position: absolute;
+  bottom: -8px;
+  right: 22px;
+  width: 14px;
+  height: 14px;
+  background: var(--bg-surface-elevated);
+  border-right: 1.5px solid var(--border-glow);
+  border-bottom: 1.5px solid var(--border-glow);
+  transform: rotate(45deg);
+}
