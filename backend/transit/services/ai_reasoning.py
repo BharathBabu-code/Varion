@@ -5,10 +5,13 @@ Pydantic schema validation, and deterministic offline fallback.
 
 import hashlib
 import json
+import logging
 import os
 import re
 from typing import Dict, List, Literal, Optional
 from zoneinfo import ZoneInfo
+
+logger = logging.getLogger(__name__)
 
 import requests
 from django.conf import settings
@@ -280,8 +283,16 @@ def _call_llm_json(system_prompt: str, user_prompt: str) -> Optional[tuple[dict,
     max_tokens = int(getattr(settings, "AI_MAX_OUTPUT_TOKENS", 350))
 
     if gemini_key:
-        model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip()
+        model = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
         try:
+            gen_config = {
+                "temperature": 0.1,
+                "maxOutputTokens": max_tokens,
+                "responseMimeType": "application/json",
+            }
+            # Prevent Gemini 2.5 Flash from burning maxOutputTokens on hidden thinking tokens
+            if "2.5" in model:
+                gen_config["thinkingConfig"] = {"thinkingBudget": 0}
             resp = requests.post(
                 f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
                 params={"key": gemini_key},
@@ -289,19 +300,17 @@ def _call_llm_json(system_prompt: str, user_prompt: str) -> Optional[tuple[dict,
                 json={
                     "systemInstruction": {"parts": [{"text": system_prompt}]},
                     "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
-                    "generationConfig": {
-                        "temperature": 0.1,
-                        "maxOutputTokens": max_tokens,
-                        "responseMimeType": "application/json",
-                    },
+                    "generationConfig": gen_config,
                 },
                 timeout=timeout_sec,
             )
-            resp.raise_for_status()
+            if not resp.ok:
+                logger.warning("Gemini API returned HTTP %s (model=%s)", resp.status_code, model)
+                resp.raise_for_status()
             text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
             return json.loads(text), "gemini"
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Gemini API fallback triggered: %s (model=%s)", type(exc).__name__, model)
 
     if openai_key:
         model = os.environ.get("OPENAI_MODEL", "gpt-4o-mini").strip()
@@ -324,11 +333,13 @@ def _call_llm_json(system_prompt: str, user_prompt: str) -> Optional[tuple[dict,
                 },
                 timeout=timeout_sec,
             )
-            resp.raise_for_status()
+            if not resp.ok:
+                logger.warning("OpenAI API returned HTTP %s (model=%s)", resp.status_code, model)
+                resp.raise_for_status()
             content = resp.json()["choices"][0]["message"]["content"]
             return json.loads(content), "openai"
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("OpenAI API fallback triggered: %s (model=%s)", type(exc).__name__, model)
 
     return None
 
@@ -726,7 +737,8 @@ def answer_commute_question(
 
         system_prompt = (
             "You are Varion, a friendly and helpful Bengaluru Commute AI Assistant. "
-            "Always refer to yourself as Varion when introducing yourself or speaking in first person. "
+            "Your name is Varion. Introduce yourself ONLY in the very first message of a conversation "
+            "(when <recent_conversation> is empty); in follow-up replies, do NOT repeat your name — just answer directly and naturally. "
             "Speak in clear, everyday language without heavy statistical jargon. "
             "All times are strictly Indian Standard Time (IST). "
             "Be honest if asked about data: travel durations are simulated from Bengaluru baseline corridor models + live alerts. "

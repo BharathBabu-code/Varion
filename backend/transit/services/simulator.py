@@ -816,7 +816,7 @@ class MonteCarloEngine:
             raw_initial_wait_arrays = [raw_initial_wait_arrays[i] for i in filtered_indices]
             candidates = [candidates[i] for i in filtered_indices]
 
-        # Add Personal Vehicle option (Car / Two-Wheeler toggle) unless trip is walk-only
+        # Add Personal Vehicle option (Car / Two-Wheeler toggle) for EVERY non-walk-only pair
         is_walk_only = (
             len(route_payloads) == 1
             and all(l["mode"] == "walk" for l in route_payloads[0]["legs"])
@@ -826,19 +826,110 @@ class MonteCarloEngine:
                 (i for i, r in enumerate(route_payloads) if r["strategy_key"] in ("direct_cab", "direct_road")),
                 None,
             )
+            pv_path: Optional[List[CorridorSegment]] = None
+            pv_samples_base: Optional[np.ndarray] = None
+            pv_distance_km: float = 0.0
+            pv_geometry: List[List[float]] = []
+            pv_weather_delay: float = 0.0
+            pv_alert_delay: float = 0.0
+            pv_dep_status: str = "OPTIMAL_WINDOW"
+            pv_weather_mult: float = 1.0
+            pv_alert_mult: float = 1.0
+            pv_active_alerts: List[dict] = []
+
             if cab_idx is not None:
                 base_cab = route_payloads[cab_idx]
-                cab_path = candidates[cab_idx][2]
-                cab_samples = raw_route_arrays[cab_idx]
-                car_toll, bike_toll, car_note = _compute_personal_tolls(cab_path)
+                pv_path = candidates[cab_idx][2]
+                # Personal vehicle has ZERO waiting time (subtract cab pickup wait!)
+                pv_samples_base = np.clip(raw_route_arrays[cab_idx] - raw_initial_wait_arrays[cab_idx], 1.0, 360.0)
+                pv_distance_km = base_cab["total_distance_km"]
+                pv_geometry = base_cab["geometry"]
+                pv_weather_delay = base_cab["weather_delay_min"]
+                pv_alert_delay = base_cab["alert_delay_min"]
+                pv_dep_status = base_cab["departure_status"]
+                if base_cab["legs"]:
+                    pv_weather_mult = base_cab["legs"][0]["weather_multiplier"]
+                    pv_alert_mult = base_cab["legs"][0]["alert_multiplier"]
+                    pv_active_alerts = base_cab["legs"][0]["active_alerts"]
+            else:
+                # Fallback: find shortest continuous road path across cab/auto/bus segments
+                # (allows pairs like HSR->Marathahalli or E-City->Jayadeva to always offer Personal Vehicle)
+                road_segs = list(
+                    CorridorSegment.objects.filter(
+                        is_active=True, mode__in=("cab", "auto", "bus")
+                    ).select_related("origin", "destination")
+                )
+                road_adj: Dict[int, List[CorridorSegment]] = {}
+                for s in road_segs:
+                    road_adj.setdefault(s.origin_id, []).append(s)
+
+                pq = [(0.0, 0, origin.id, [])]
+                visited_road: Dict[int, float] = {}
+                cnt = 0
+                while pq:
+                    dist_so_far, _, node_id, r_path = heapq.heappop(pq)
+                    if node_id == destination.id and r_path:
+                        pv_path = r_path
+                        break
+                    if node_id in visited_road and visited_road[node_id] <= dist_so_far:
+                        continue
+                    visited_road[node_id] = dist_so_far
+                    if len(r_path) >= 5:
+                        continue
+                    for s in road_adj.get(node_id, []):
+                        # Avoid detouring through airport for city trips
+                        if (
+                            s.destination.slug in ("airport-t1", "airport-t2")
+                            and destination.slug not in ("airport-t1", "airport-t2")
+                        ):
+                            continue
+                        if any(p.origin_id == s.destination_id for p in r_path):
+                            continue
+                        # Slightly prefer cab/auto speed over bus segments when picking the driving geometry
+                        edge_w = s.distance_km * (1.0 if s.mode == "cab" else (1.05 if s.mode == "auto" else 1.15))
+                        cnt += 1
+                        heapq.heappush(pq, (dist_so_far + edge_w, cnt, s.destination_id, r_path + [s]))
+
+                if pv_path:
+                    z_pv = self.rng.standard_normal(self.iterations)
+                    seg_arrs = []
+                    clear_arrs = []
+                    no_alert_arrs = []
+                    for s in pv_path:
+                        a_mult, a_matched, _ = self._get_active_alert_multiplier(s, active_alerts, now_ist=start_ist)
+                        s_samples = self._sample_segment_vectorized(s, day_of_week, time_bucket, weather_factor, a_mult, z_pv)
+                        c_samples = s_samples if weather_factor == 0.0 else self._sample_segment_vectorized(s, day_of_week, time_bucket, 0.0, a_mult, z_pv)
+                        na_samples = s_samples if a_mult == 1.0 else self._sample_segment_vectorized(s, day_of_week, time_bucket, weather_factor, 1.0, z_pv)
+                        seg_arrs.append(s_samples)
+                        clear_arrs.append(c_samples)
+                        no_alert_arrs.append(na_samples)
+                        pv_distance_km += s.distance_km
+                        pv_weather_mult = max(pv_weather_mult, round(1.0 + weather_factor * s.weather_sensitivity, 2))
+                        pv_alert_mult = max(pv_alert_mult, round(a_mult, 2))
+                        pv_active_alerts.extend(a_matched)
+                        if s.route_geometry:
+                            pv_geometry.extend(s.route_geometry)
+                        else:
+                            pv_geometry.append([s.origin.latitude, s.origin.longitude])
+                            pv_geometry.append([s.destination.latitude, s.destination.longitude])
+
+                    pv_samples_base = np.clip(np.sum(np.vstack(seg_arrs), axis=0), 1.0, 360.0)
+                    clear_base_p50 = float(np.percentile(np.sum(np.vstack(clear_arrs), axis=0), 50))
+                    na_base_p50 = float(np.percentile(np.sum(np.vstack(no_alert_arrs), axis=0), 50))
+                    base_p50 = float(np.percentile(pv_samples_base, 50))
+                    pv_weather_delay = max(0.0, round(base_p50 - clear_base_p50, 1))
+                    pv_alert_delay = max(0.0, round(base_p50 - na_base_p50, 1))
+                    pv_distance_km = round(pv_distance_km, 1)
+
+            if pv_path is not None and pv_samples_base is not None:
+                car_toll, bike_toll, car_note = _compute_personal_tolls(pv_path)
                 bike_note = (
                     car_note.replace("Sadahalli NH-44 toll", "NH-44 two-wheeler exempt")
                     if "Sadahalli" in car_note
                     else car_note
                 )
 
-                # Personal vehicle has ZERO waiting time (subtract cab pickup wait!)
-                car_samples = np.clip(cab_samples - raw_initial_wait_arrays[cab_idx], 1.0, 360.0)
+                car_samples = pv_samples_base
                 bike_samples = np.clip(car_samples * 0.84, 1.0, 360.0)
 
                 def _make_personal_variant(v_mode: str, v_name: str, v_samples: np.ndarray, v_toll: int, v_note: str):
@@ -863,7 +954,7 @@ class MonteCarloEngine:
                         "vehicle_type": v_mode,
                         "name": v_name,
                         "mode_steps_summary": f"1. Drive your {v_name} from {origin.name} to {destination.name} (~{round(vp50)} min)",
-                        "total_distance_km": base_cab["total_distance_km"],
+                        "total_distance_km": pv_distance_km,
                         "total_cost_inr": v_toll,
                         "fare_range_display": f"₹{v_toll}" if v_toll > 0 else "₹0 (Toll-Free)",
                         "fuel_note": v_note,
@@ -890,13 +981,13 @@ class MonteCarloEngine:
                                 "label": f"{v_name}: {origin.name} → {destination.name}",
                                 "origin_name": origin.name,
                                 "destination_name": destination.name,
-                                "distance_km": base_cab["total_distance_km"],
+                                "distance_km": pv_distance_km,
                                 "cost_inr": v_toll,
                                 "p50_min": round(vp50, 1),
                                 "p95_min": round(vp95, 1),
-                                "weather_multiplier": base_cab["legs"][0]["weather_multiplier"] if base_cab["legs"] else 1.0,
-                                "alert_multiplier": base_cab["legs"][0]["alert_multiplier"] if base_cab["legs"] else 1.0,
-                                "active_alerts": base_cab["legs"][0]["active_alerts"] if base_cab["legs"] else [],
+                                "weather_multiplier": pv_weather_mult,
+                                "alert_multiplier": pv_alert_mult,
+                                "active_alerts": pv_active_alerts,
                             }
                         ],
                     }
@@ -909,12 +1000,12 @@ class MonteCarloEngine:
                     "strategy_key": "personal_vehicle",
                     "is_personal_vehicle": True,
                     "transfer_wait_min": 0.0,
-                    "weather_delay_min": base_cab["weather_delay_min"],
-                    "alert_delay_min": base_cab["alert_delay_min"],
+                    "weather_delay_min": pv_weather_delay,
+                    "alert_delay_min": pv_alert_delay,
                     "has_surge_warning": False,
                     "late_probability_at_target_pct": round(100.0 - tol_pct, 1),
-                    "departure_status": base_cab["departure_status"],
-                    "geometry": base_cab["geometry"],
+                    "departure_status": pv_dep_status,
+                    "geometry": pv_geometry,
                     "personal_variants": {
                         "car": car_var,
                         "bike": bike_var,
