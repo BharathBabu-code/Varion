@@ -694,6 +694,67 @@ class VarionTests(TestCase):
         self.assertEqual(cab_later["alert_delay_min"], 0.0)
         self.assertFalse(any(alert.id == a["id"] for leg in cab_later["legs"] for a in leg["active_alerts"]))
 
+    def test_ai_chat_daily_cap_and_briefing_disabled_by_default(self):
+        """Daily chat cap must stop calling LLM after AI_MAX_CHAT_CALLS_PER_DAY and fall back cleanly."""
+        from django.test import override_settings
+        from transit.services.ai_reasoning import answer_commute_question, generate_tactical_briefing
+
+        fake_context = {
+            "current_ist_display": "26 Dec 2026, 10:00 PM IST",
+            "hard_deadline_display": "Today, 11:30 PM IST",
+            "weather_scenario": "clear",
+            "routes": [
+                {
+                    "name": "Direct Cab",
+                    "is_recommended": True,
+                    "total_distance_km": 10.0,
+                    "p50_min": 30.0,
+                    "p95_min": 45.0,
+                    "target_buffer_min": 40.0,
+                    "total_cost_inr": 250,
+                    "recommended_latest_departure_display": "Today, 10:50 PM IST",
+                    "departure_advice": "Leave by 10:50 PM IST",
+                    "late_probability_on_average_departure_pct": 25.0,
+                    "late_probability_if_leaving_now_pct": 5.0,
+                    "legs": [],
+                }
+            ],
+        }
+
+        with override_settings(AI_MAX_DAILY_CALLS=5, AI_MAX_CHAT_CALLS_PER_DAY=2, AI_USE_LLM_FOR_BRIEFING=False):
+            with patch.dict("os.environ", {"GEMINI_API_KEY": "fake-test-key"}):
+                with patch("transit.services.ai_reasoning._call_llm_json", return_value=({"answer": "AI reply"}, "gemini")) as mock_llm:
+                    # Briefing must NOT call LLM by default
+                    b = generate_tactical_briefing("A", "B", "clear", "Balanced", fake_context["routes"][0], None)
+                    self.assertEqual(b.reasoning_source, "deterministic_fallback")
+                    self.assertEqual(mock_llm.call_count, 0)
+
+                    # First 2 chats allowed
+                    r1 = answer_commute_question("When should I leave?", fake_context, [])
+                    r2 = answer_commute_question("How far is it?", fake_context, [])
+                    self.assertEqual(r1.reasoning_source, "gemini")
+                    self.assertEqual(r2.reasoning_source, "gemini")
+                    self.assertEqual(mock_llm.call_count, 2)
+
+                    # 3rd chat hits daily cap -> falls back without calling LLM
+                    r3 = answer_commute_question("How much does it cost?", fake_context, [])
+                    self.assertEqual(r3.reasoning_source, "deterministic_fallback")
+                    self.assertIn("Daily AI chat limit reached", r3.answer)
+                    self.assertEqual(mock_llm.call_count, 2)
+
+    def test_off_topic_question_returns_funny_deflection_with_zero_tokens(self):
+        """Off-topic questions must get a funny transit refusal in both offline & LLM modes without calling LLM."""
+        from transit.services.ai_reasoning import answer_commute_question
+
+        fake_context = {"routes": [{"name": "Direct Cab", "is_recommended": True, "total_distance_km": 10.0, "p50_min": 30.0, "p95_min": 45.0, "target_buffer_min": 40.0, "total_cost_inr": 250, "recommended_latest_departure_display": "Today, 10:50 PM IST"}]}
+        with patch.dict("os.environ", {"GEMINI_API_KEY": "fake-test-key"}):
+            with patch("transit.services.ai_reasoning._call_llm_json") as mock_llm:
+                res = answer_commute_question("Who won the IPL match yesterday?", fake_context, [])
+                self.assertEqual(res.reasoning_source, "deterministic_fallback")
+                self.assertNotIn("Get set, vrooom!", res.answer)
+                self.assertTrue(len(res.answer) > 20)
+                self.assertEqual(mock_llm.call_count, 0)
+
 
 
 

@@ -38,6 +38,10 @@ class AIIngestRateThrottle(AnonRateThrottle):
     scope = "ai_ingest"
 
 
+class AIChatRateThrottle(AnonRateThrottle):
+    scope = "ai_chat"
+
+
 class HealthCheckView(APIView):
     """Lightweight health check endpoint."""
 
@@ -299,7 +303,7 @@ class CommuteAssistantView(APIView):
     Monte Carlo simulation metrics, and active Bengaluru disruption alerts.
     """
 
-    throttle_classes = [AIIngestRateThrottle, UserRateThrottle]
+    throttle_classes = [AIChatRateThrottle, UserRateThrottle]
 
     def post(self, request):
         serializer = CommuteChatSerializer(data=request.data)

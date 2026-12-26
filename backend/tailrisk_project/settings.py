@@ -156,6 +156,7 @@ REST_FRAMEWORK = {
         "user": "120/minute",
         "simulation": "20/minute",
         "ai_ingest": "10/minute",
+        "ai_chat": os.environ.get("AI_CHAT_RATE_LIMIT", "5/minute"),
     },
     "EXCEPTION_HANDLER": "transit.services.security.custom_exception_handler",
 }
@@ -180,6 +181,17 @@ CELERY_BEAT_SCHEDULE = {
 
 # Monte Carlo & Security Constants
 MAX_MONTE_CARLO_ITERATIONS = 5000
+
+# AI Testing & Token-Protection Limits
+AI_REQUEST_TIMEOUT_SEC = max(1, min(15, int(os.environ.get("AI_REQUEST_TIMEOUT_SEC", "5"))))
+AI_MAX_OUTPUT_TOKENS = max(100, min(1000, int(os.environ.get("AI_MAX_OUTPUT_TOKENS", "350"))))
+AI_MAX_DAILY_CALLS = max(0, int(os.environ.get("AI_MAX_DAILY_CALLS", "30")))
+AI_MAX_CHAT_CALLS_PER_DAY = max(0, int(os.environ.get("AI_MAX_CHAT_CALLS_PER_DAY", "15")))
+AI_USE_LLM_FOR_BRIEFING = os.environ.get("AI_USE_LLM_FOR_BRIEFING", "False").strip().lower() in (
+    "true",
+    "1",
+    "yes",
+)
 ALLOWED_FEED_HOSTS = [
     h.strip().lower()
     for h in os.environ.get(
