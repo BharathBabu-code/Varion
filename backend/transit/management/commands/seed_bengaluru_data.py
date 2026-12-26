@@ -70,7 +70,7 @@ class Command(BaseCommand):
     help = "Seed verified Dec 26, 2026 Bengaluru TransitNodes (incl. Pink Line), CorridorSegments, 7-day TravelObservations, and DisruptionAlerts."
 
     def handle(self, *args, **options):
-        self.stdout.write("Seeding verified December 26, 2026 TailRisk Transit Bengaluru graph...")
+        self.stdout.write("Seeding verified December 26, 2026 Varion Bengaluru graph...")
 
         nodes = {}
         for name, slug, zone_tag, hub_type, lat, lng, desc in NODES_DATA:

@@ -15,7 +15,7 @@ export default function CommuteAssistant({ simData }) {
   const [messages, setMessages] = useState([
     {
       role: 'assistant',
-      text: 'Hi! I am your live TailRisk AI Agent. I automatically read your IST clock, trip distance, travel times, and Bengaluru traffic advisories. Ask me anything!',
+      text: 'Hi! I am your live Varion AI Agent. I automatically read your IST clock, trip distance, travel times, and Bengaluru traffic advisories. Ask me anything!',
     },
   ]);
   const [loading, setLoading] = useState(false);

@@ -1,4 +1,4 @@
-# TailRisk Transit — Bengaluru Verified Data, Pricing & Routing Reference (December 2026)
+# Varion — Bengaluru Verified Data, Pricing & Routing Reference (December 2026)
 
 This reference reflects the audited **December 2026** dataset seeded into the database (`seed_bengaluru_data.py`), cross-verified against official BMRCL, BMTC, Bengaluru Urban DTA, Karnataka Transport Department, and NHAI records.
 

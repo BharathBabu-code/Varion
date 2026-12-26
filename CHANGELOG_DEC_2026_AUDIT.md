@@ -1,4 +1,4 @@
-# TailRisk Transit — December 26, 2026 Audit Implementation Changelog
+# Varion — December 26, 2026 Audit Implementation Changelog
 
 > **Git Status:** Changes applied locally only (NOT pushed to GitHub, as requested).
 

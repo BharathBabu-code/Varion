@@ -326,7 +326,7 @@ def generate_tactical_briefing(
         },
     }
     system_prompt = (
-        "You are TailRisk Transit's tactical commute advisor for Bengaluru. "
+        "You are Varion's tactical commute advisor for Bengaluru. "
         "Explain WHY the recommended route beats the alternative using ONLY the exact numbers provided. "
         "Do NOT invent any times or probabilities. Return JSON with keys: "
         '"headline" (<=120 chars), "briefing" (2-3 crisp sentences <=450 chars), "action_tip" (1 sentence <=180 chars).'
@@ -511,7 +511,7 @@ def answer_commute_question(
     gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if openai_key or gemini_key:
         system_prompt = (
-            "You are TailRisk Transit's friendly, helpful Bengaluru Commute Gemini AI Agent. "
+            "You are Varion's friendly, helpful Bengaluru Commute Gemini AI Agent. "
             "Speak in clear, everyday language without heavy statistical jargon. "
             "All times are strictly Indian Standard Time (IST). "
             "Be honest if asked about data: travel durations are simulated from Bengaluru baseline corridor models + live alerts. "

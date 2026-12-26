@@ -1,4 +1,4 @@
-"""Unit and security tests for TailRisk Transit."""
+"""Unit and security tests for Varion."""
 
 from datetime import timedelta
 from unittest.mock import patch
@@ -15,7 +15,7 @@ from transit.services.ai_reasoning import ParsedDisruptionAlert, parse_disruptio
 from transit.services.security import SSRFValidationError, validate_external_url
 
 
-class TailRiskTransitTests(TestCase):
+class VarionTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         call_command("seed_bengaluru_data")

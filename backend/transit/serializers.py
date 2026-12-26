@@ -1,4 +1,4 @@
-"""DRF Serializers with strict input validation for TailRisk Transit."""
+"""DRF Serializers with strict input validation for Varion."""
 
 from django.conf import settings
 from django.utils import timezone

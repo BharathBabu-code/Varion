@@ -1,4 +1,4 @@
-"""Data models for TailRisk Transit's multi-modal Bengaluru transit graph."""
+"""Data models for Varion's multi-modal Bengaluru transit graph."""
 
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models

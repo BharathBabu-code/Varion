@@ -1,6 +1,6 @@
-# TailRisk Transit — Hyper-Local Multi-Modal Commute Reliability Predictor
+# Varion — Hyper-Local Multi-Modal Commute Reliability Predictor
 
-**TailRisk Transit** is a production-ready MVP built for high-variance traffic cities (anchored on **Bengaluru, India**). Instead of deterministic averages ("45 mins"), it models travel-time variance and **right-tail risk** using **5,000-iteration vectorized NumPy Monte Carlo simulations**, multi-modal transit graphs (Cab, Auto, Namma Metro, BMTC Vayu Vajra Bus, Walk), weather multipliers, and a prompt-injection-hardened AI disruption reasoning layer.
+**Varion** is a production-ready MVP built for high-variance traffic cities (anchored on **Bengaluru, India**). Instead of deterministic averages ("45 mins"), it models travel-time variance and **right-tail risk** using **5,000-iteration vectorized NumPy Monte Carlo simulations**, multi-modal transit graphs (Cab, Auto, Namma Metro, BMTC Vayu Vajra Bus, Walk), weather multipliers, and a prompt-injection-hardened AI disruption reasoning layer.
 
 ---
 

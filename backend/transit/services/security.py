@@ -100,7 +100,7 @@ def safe_fetch_url(url: str) -> str:
         timeout=REQUEST_TIMEOUT_SECONDS,
         allow_redirects=False,
         stream=True,
-        headers={"User-Agent": "TailRiskTransit/1.0 (+https://localhost)"},
+        headers={"User-Agent": "Varion/1.0 (+https://localhost)"},
     )
     if 300 <= response.status_code < 400:
         raise SSRFValidationError("Redirects are not permitted for external feed fetches.")

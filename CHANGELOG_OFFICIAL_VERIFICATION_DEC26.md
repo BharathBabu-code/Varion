@@ -1,4 +1,4 @@
-# TailRisk Transit — Official Dec 26, 2026 Verification Changelog
+# Varion — Official Dec 26, 2026 Verification Changelog
 
 > **Git Status:** Changes applied locally only (**NOT pushed to GitHub**, as requested).
 

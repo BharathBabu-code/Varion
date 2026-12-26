@@ -1,10 +1,10 @@
-# TailRisk Transit — Complete Backend Architecture, Calculation Methods & Data Audit
+# Varion — Complete Backend Architecture, Calculation Methods & Data Audit
 
 Generated directly from the live codebase and SQLite database (`backend/db.sqlite3`) for verification.
 
 ## 1. Project Description & Primary Goals
 
-**TailRisk Transit** is a hyper-local, multi-modal commute reliability predictor built for high-variance traffic cities (anchored on **Bengaluru, India**). Unlike standard map applications that report a single deterministic average travel time, TailRisk Transit models **travel-time variance and worst-case right-tail risk**.
+**Varion** is a hyper-local, multi-modal commute reliability predictor built for high-variance traffic cities (anchored on **Bengaluru, India**). Unlike standard map applications that report a single deterministic average travel time, Varion models **travel-time variance and worst-case right-tail risk**.
 
 ### Primary Goals
 1. **Quantify Tail-Risk:** Show commuters both *Typical Time* (`P50`) and *Heavy Traffic / Worst-Case Time* (`P95`) across 5,000 simulated trips so they understand delay risk before leaving.

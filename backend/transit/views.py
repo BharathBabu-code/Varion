@@ -1,4 +1,4 @@
-"""DRF Views & Throttled Endpoints for TailRisk Transit."""
+"""DRF Views & Throttled Endpoints for Varion."""
 
 from datetime import timedelta
 
@@ -42,7 +42,7 @@ class HealthCheckView(APIView):
         return Response(
             {
                 "status": "ok",
-                "service": "TailRisk Transit API",
+                "service": "Varion API",
                 "nodes_count": TransitNode.objects.count(),
                 "active_alerts_count": DisruptionAlert.objects.filter(
                     is_active=True, expires_at__gt=timezone.now()

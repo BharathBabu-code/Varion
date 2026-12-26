@@ -1,4 +1,4 @@
-"""Celery app initialization for TailRisk Transit."""
+"""Celery app initialization for Varion."""
 
 import os
 from celery import Celery

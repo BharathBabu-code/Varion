@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, Badge, Button, Col, Container, Form, Row, Spinner } from 'react-bootstrap';
 import {
-  Activity,
   AlertTriangle,
   Clock,
   Cloud,
@@ -276,19 +275,21 @@ export default function App() {
           className="px-3 px-lg-4 d-flex flex-wrap align-items-center justify-content-between gap-2"
         >
           <div className="d-flex align-items-center gap-3">
-            <div
-              className="d-flex align-items-center justify-content-center rounded-3"
+            <img
+              src="/logo.jpg"
+              alt="Varion Logo"
+              className="rounded-3 flex-shrink-0"
               style={{
-                width: 40,
-                height: 40,
-                background: 'var(--accent-gradient)',
+                width: 44,
+                height: 44,
+                objectFit: 'cover',
+                border: '1px solid var(--border-subtle)',
+                boxShadow: '0 4px 14px -4px rgba(15, 23, 42, 0.35)',
               }}
-            >
-              <Activity size={22} color="#fff" />
-            </div>
+            />
             <div>
               <div className="d-flex align-items-center gap-2">
-                <h1 className="h5 mb-0 fw-bold text-heading-cc brand-font">TailRisk Transit</h1>
+                <h1 className="h5 mb-0 fw-bold text-heading-cc brand-font">Varion</h1>
                 <Badge bg="" className="risk-badge-low" style={{ fontSize: '0.7rem' }}>
                   Bengaluru Planner
                 </Badge>
@@ -311,7 +312,10 @@ export default function App() {
             >
               <span className="live-dot" aria-hidden="true" />
               <Clock size={14} strokeWidth={1.75} className="text-accent-cc" />
-              <span className="fw-semibold text-heading-cc" style={{ fontVariantNumeric: 'tabular-nums' }}>
+              <span
+                className="fw-semibold text-heading-cc"
+                style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: '0.74rem', fontVariantNumeric: 'tabular-nums' }}
+              >
                 {istNow} IST
               </span>
             </div>

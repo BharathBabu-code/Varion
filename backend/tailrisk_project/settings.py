@@ -1,5 +1,5 @@
 """
-Django settings for TailRisk Transit.
+Django settings for Varion.
 Configured for production security baselines with clean local dev fallbacks.
 """
 

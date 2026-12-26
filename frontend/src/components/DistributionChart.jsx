@@ -91,7 +91,7 @@ export default function DistributionChart({ xAxisMinutes, routes, theme = 'dark'
           color: tickColor,
           usePointStyle: true,
           boxWidth: 8,
-          font: { family: 'DM Sans, sans-serif', size: 12 },
+          font: { family: 'Instrument Sans, sans-serif', size: 12 },
         },
       },
       tooltip: {
@@ -100,8 +100,8 @@ export default function DistributionChart({ xAxisMinutes, routes, theme = 'dark'
         bodyColor: isDark ? '#cbd5e1' : '#334155',
         borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.12)',
         borderWidth: 1,
-        titleFont: { family: 'Outfit, sans-serif', weight: 600, size: 12 },
-        bodyFont: { family: 'DM Sans, sans-serif', size: 12 },
+        titleFont: { family: 'Sora, sans-serif', weight: 600, size: 12 },
+        bodyFont: { family: 'JetBrains Mono, monospace', size: 11 },
         padding: 10,
         callbacks: {
           label: (ctx) => `${ctx.dataset.label.split(' (')[0]}: ${ctx.parsed.y.toFixed(1)}% chance`,
@@ -115,13 +115,13 @@ export default function DistributionChart({ xAxisMinutes, routes, theme = 'dark'
         ticks: {
           color: tickColor,
           maxTicksLimit: 10,
-          font: { family: 'DM Sans, sans-serif', size: 11 },
+          font: { family: 'JetBrains Mono, monospace', size: 10 },
         },
         title: {
           display: true,
           text: 'Trip Duration (Minutes)',
           color: tickColor,
-          font: { family: 'DM Sans, sans-serif', size: 11 },
+          font: { family: 'Instrument Sans, sans-serif', size: 11 },
         },
       },
       y: {
@@ -129,14 +129,14 @@ export default function DistributionChart({ xAxisMinutes, routes, theme = 'dark'
         border: { display: false },
         ticks: {
           color: tickColor,
-          font: { family: 'DM Sans, sans-serif', size: 11 },
+          font: { family: 'JetBrains Mono, monospace', size: 10 },
           callback: (val) => `${val}%`,
         },
         title: {
           display: true,
           text: 'Likelihood',
           color: tickColor,
-          font: { family: 'DM Sans, sans-serif', size: 11 },
+          font: { family: 'Instrument Sans, sans-serif', size: 11 },
         },
       },
     },

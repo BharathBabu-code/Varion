@@ -1,4 +1,4 @@
-# TailRisk Transit — Complete Base Formulas & All 182 Source–Destination Permutations (Corrected Dec 26, 2026)
+# Varion — Complete Base Formulas & All 182 Source–Destination Permutations (Corrected Dec 26, 2026)
 
 **Generated:** 26 Dec 2026, 04:55 PM IST  
 **Hubs:** 14 Bengaluru `TransitNode` locations | **Ordered Pairs:** 182 (`14 × 13` permutations)  
