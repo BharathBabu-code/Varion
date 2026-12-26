@@ -38,6 +38,13 @@ export function ingestAlert(payload) {
   });
 }
 
+export function voteAlert(alertId, vote) {
+  return requestJson(`/alerts/${alertId}/vote/`, {
+    method: 'POST',
+    body: JSON.stringify({ vote }),
+  });
+}
+
 export function askCommuteAI(question, simulationContext, history = []) {
   return requestJson('/chat/', {
     method: 'POST',

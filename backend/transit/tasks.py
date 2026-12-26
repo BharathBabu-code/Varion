@@ -44,7 +44,13 @@ def sample_corridor_observations() -> int:
 
 @shared_task
 def deactivate_expired_alerts() -> int:
-    """Mark expired civic disruption alerts inactive."""
-    return DisruptionAlert.objects.filter(
-        is_active=True, expires_at__lte=timezone.now()
+    """Mark expired civic disruption alerts inactive and prune inactive ones older than 7 days."""
+    from datetime import timedelta
+
+    now = timezone.now()
+    deactivated = DisruptionAlert.objects.filter(
+        is_active=True, expires_at__lte=now
     ).update(is_active=False)
+    cutoff = now - timedelta(days=7)
+    DisruptionAlert.objects.filter(is_active=False, expires_at__lt=cutoff).delete()
+    return deactivated

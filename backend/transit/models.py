@@ -109,7 +109,7 @@ class DisruptionAlert(models.Model):
     """Civic or traffic disruption alert with LLM/rule-parsed severity & zone tags."""
 
     title = models.CharField(max_length=200)
-    raw_text = models.TextField()
+    raw_text = models.TextField(max_length=600)
     source_name = models.CharField(max_length=120, default="Bengaluru Traffic Police / Civic Feed")
     source_url = models.URLField(max_length=500, blank=True, default="")
     affected_zones = models.JSONField(default=list)
@@ -118,6 +118,11 @@ class DisruptionAlert(models.Model):
         default=1.0,
         validators=[MinValueValidator(0.8), MaxValueValidator(3.0)],
     )
+    category = models.CharField(max_length=32, default="congestion")
+    trust_level = models.CharField(max_length=24, default="official_feed")
+    content_hash = models.CharField(max_length=64, blank=True, default="", db_index=True)
+    report_count = models.PositiveIntegerField(default=1)
+    cleared_votes = models.PositiveIntegerField(default=0)
     summary = models.TextField(blank=True, default="")
     expires_at = models.DateTimeField(db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -125,6 +130,9 @@ class DisruptionAlert(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["is_active", "expires_at"]),
+        ]
 
     def __str__(self) -> str:
         return f"{self.title} ({self.severity_multiplier:.2f}x)"

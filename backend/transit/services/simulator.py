@@ -377,24 +377,61 @@ class MonteCarloEngine:
         return candidates[:3]
 
     def _get_active_alert_multiplier(
-        self, segment: CorridorSegment, active_alerts: List[DisruptionAlert]
-    ) -> Tuple[float, List[dict]]:
-        mult = 1.0
-        matched = []
+        self,
+        segment: CorridorSegment,
+        active_alerts: List[DisruptionAlert],
+        now_ist: Optional[datetime] = None,
+    ) -> Tuple[float, List[dict], bool]:
+        """
+        Combine overlapping alerts using max() + 0.08 diminishing bonus per extra alert
+        (capped at 3.0x) instead of runaway product stacking.
+        Also applies linear time-decay during the final 30% of each alert's lifetime.
+        """
+        ref_now = now_ist or timezone.now().astimezone(IST_TZ)
+        eff_mults: List[float] = []
+        matched: List[dict] = []
+        has_surge_warning = False
         zones = {segment.origin.zone_tag, segment.destination.zone_tag}
+
         for alert in active_alerts:
             zone_hit = bool(zones.intersection(set(alert.affected_zones or [])))
             mode_hit = segment.mode in (alert.affected_modes or [])
-            if zone_hit and mode_hit:
-                mult = min(3.0, mult * alert.severity_multiplier)
-                matched.append(
-                    {
-                        "id": alert.id,
-                        "title": alert.title,
-                        "severity_multiplier": alert.severity_multiplier,
-                    }
-                )
-        return mult, matched
+            if not (zone_hit and mode_hit):
+                continue
+
+            raw_mult = float(alert.severity_multiplier or 1.0)
+            eff_mult = raw_mult
+
+            # Linear time-decay during the final 30% of alert lifetime
+            if alert.created_at and alert.expires_at:
+                total_sec = (alert.expires_at - alert.created_at).total_seconds()
+                rem_sec = (alert.expires_at - ref_now).total_seconds()
+                if total_sec > 0 and 0 <= rem_sec < 0.30 * total_sec:
+                    decay_ratio = rem_sec / (0.30 * total_sec)
+                    eff_mult = 1.0 + (raw_mult - 1.0) * decay_ratio
+                elif rem_sec < 0:
+                    eff_mult = 1.0
+
+            eff_mult = round(max(0.8, min(3.0, eff_mult)), 3)
+            eff_mults.append(eff_mult)
+            if segment.mode in ("cab", "auto", "bus") and eff_mult >= 1.45:
+                has_surge_warning = True
+
+            matched.append(
+                {
+                    "id": alert.id,
+                    "title": alert.title,
+                    "severity_multiplier": round(eff_mult, 2),
+                    "category": getattr(alert, "category", "congestion"),
+                }
+            )
+
+        if not eff_mults:
+            return 1.0, [], False
+
+        combined = max(eff_mults) + 0.08 * (len(eff_mults) - 1)
+        combined = round(max(0.8, min(3.0, combined)), 3)
+        return combined, matched, has_surge_warning
 
     def _get_base_stats_with_fallback(
         self, segment: CorridorSegment, day_of_week: int, time_bucket: int
@@ -530,6 +567,7 @@ class MonteCarloEngine:
         risk_tolerance: str = "balanced",
         weather_scenario: str = "clear",
         priority_mode: str = "time_reliability",
+        muted_alert_ids: Optional[List[int]] = None,
     ) -> dict:
         """Run 5,000-iteration correlated Monte Carlo simulation anchored strictly to IST."""
         t0 = time.perf_counter()
@@ -573,9 +611,12 @@ class MonteCarloEngine:
         seed_int = int(hashlib.sha256(seed_key.encode("utf-8")).hexdigest()[:12], 16) % (2**32)
         self.rng = np.random.default_rng(seed_int)
 
-        active_alerts = list(
-            DisruptionAlert.objects.filter(is_active=True, expires_at__gt=now_ist)
-        )
+        muted_set = {int(x) for x in (muted_alert_ids or [])}
+        # Only include alerts that are still active at the user's chosen start_ist time
+        active_alerts_qs = DisruptionAlert.objects.filter(is_active=True, expires_at__gt=start_ist)
+        if muted_set:
+            active_alerts_qs = active_alerts_qs.exclude(id__in=muted_set)
+        active_alerts = list(active_alerts_qs)
 
         candidates = self._find_candidate_routes(origin, destination, metro_open=metro_open, start_ist=start_ist)
         if not candidates:
@@ -592,9 +633,11 @@ class MonteCarloEngine:
             z_corridor = self.rng.standard_normal(self.iterations)
             segment_samples_list = []
             clear_samples_list = []
+            no_alert_samples_list = []
             legs_summary = []
             total_distance_km = 0.0
             total_transfer_wait_min = 0.0
+            route_has_surge_warning = False
             initial_wait_samples = np.zeros(self.iterations)
             route_geometry: List[List[float]] = []
 
@@ -606,15 +649,22 @@ class MonteCarloEngine:
                     initial_wait_samples = init_wait
                     segment_samples_list.append(init_wait)
                     clear_samples_list.append(clear_init_wait)
+                    no_alert_samples_list.append(init_wait)
                     total_transfer_wait_min += float(np.percentile(init_wait, 50))
                 elif path[i - 1].mode != seg.mode:
                     wait_samples = self._sample_transfer_wait(seg.mode, weather_factor=weather_factor, is_initial=False)
                     clear_wait_samples = self._sample_transfer_wait(seg.mode, weather_factor=0.0, is_initial=False)
                     segment_samples_list.append(wait_samples)
                     clear_samples_list.append(clear_wait_samples)
+                    no_alert_samples_list.append(wait_samples)
                     total_transfer_wait_min += float(np.percentile(wait_samples, 50))
 
-                alert_mult, matched_alerts = self._get_active_alert_multiplier(seg, active_alerts)
+                alert_mult, matched_alerts, seg_surge = self._get_active_alert_multiplier(
+                    seg, active_alerts, now_ist=start_ist
+                )
+                if seg_surge:
+                    route_has_surge_warning = True
+
                 samples = self._sample_segment_vectorized(
                     seg, day_of_week, time_bucket, weather_factor, alert_mult, z_corridor
                 )
@@ -623,8 +673,14 @@ class MonteCarloEngine:
                     if weather_factor == 0.0
                     else self._sample_segment_vectorized(seg, day_of_week, time_bucket, 0.0, alert_mult, z_corridor)
                 )
+                no_alert_samples = (
+                    samples
+                    if alert_mult == 1.0
+                    else self._sample_segment_vectorized(seg, day_of_week, time_bucket, weather_factor, 1.0, z_corridor)
+                )
                 segment_samples_list.append(samples)
                 clear_samples_list.append(clear_samples)
+                no_alert_samples_list.append(no_alert_samples)
 
                 seg_p50 = float(np.percentile(samples, 50))
                 seg_p95 = float(np.percentile(samples, 95))
@@ -663,13 +719,16 @@ class MonteCarloEngine:
 
             total_samples = np.sum(np.vstack(segment_samples_list), axis=0)
             clear_total_samples = np.sum(np.vstack(clear_samples_list), axis=0)
+            no_alert_total_samples = np.sum(np.vstack(no_alert_samples_list), axis=0)
             raw_route_arrays.append(total_samples)
             raw_initial_wait_arrays.append(initial_wait_samples)
 
             p50 = float(np.percentile(total_samples, 50))
             mean_val = float(np.mean(total_samples))
             clear_p50 = float(np.percentile(clear_total_samples, 50))
+            no_alert_p50 = float(np.percentile(no_alert_total_samples, 50))
             weather_delay_min = max(0.0, round(p50 - clear_p50, 1))
+            alert_delay_min = max(0.0, round(p50 - no_alert_p50, 1))
             p80 = float(np.percentile(total_samples, 80))
             p95 = float(np.percentile(total_samples, 95))
             target_dur = float(np.percentile(total_samples, tol_pct))
@@ -723,6 +782,8 @@ class MonteCarloEngine:
                     "p80_min": round(p80, 1),
                     "p95_min": round(p95, 1),
                     "weather_delay_min": weather_delay_min,
+                    "alert_delay_min": alert_delay_min,
+                    "has_surge_warning": route_has_surge_warning,
                     "target_buffer_min": round(target_dur, 1),
                     "mean_min": round(mean_val, 1),
                     "std_min": round(float(np.std(total_samples)), 1),
@@ -849,6 +910,8 @@ class MonteCarloEngine:
                     "is_personal_vehicle": True,
                     "transfer_wait_min": 0.0,
                     "weather_delay_min": base_cab["weather_delay_min"],
+                    "alert_delay_min": base_cab["alert_delay_min"],
+                    "has_surge_warning": False,
                     "late_probability_at_target_pct": round(100.0 - tol_pct, 1),
                     "departure_status": base_cab["departure_status"],
                     "geometry": base_cab["geometry"],
@@ -981,7 +1044,7 @@ class MonteCarloEngine:
                     for i_s, seg in enumerate(path):
                         if i_s > 0 and path[i_s - 1].mode != seg.mode:
                             seg_arrs.append(self._sample_transfer_wait(seg.mode))
-                        a_mult, _ = self._get_active_alert_multiplier(seg, active_alerts)
+                        a_mult, _, _ = self._get_active_alert_multiplier(seg, active_alerts, now_ist=start_ist)
                         seg_arrs.append(
                             self._sample_segment_vectorized(seg, day_of_week, time_bucket, w_factor, a_mult, z_c)
                         )

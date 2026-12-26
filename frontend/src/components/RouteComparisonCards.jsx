@@ -172,9 +172,9 @@ export default function RouteComparisonCards({
                       >
                         {route.fare_range_display || `₹${route.total_cost_inr}`}
                       </span>
-                      {hasSurge && (
+                      {(hasSurge || route.has_surge_warning) && (
                         <Badge bg="" className="risk-badge-med mt-1" style={{ fontSize: '0.6rem', width: 'fit-content' }}>
-                          Surge Est.
+                          {route.has_surge_warning ? 'Surge Warning' : 'Surge Est.'}
                         </Badge>
                       )}
                       {route.is_personal_vehicle && route.fuel_note && (
@@ -204,6 +204,11 @@ export default function RouteComparisonCards({
                 {route.weather_delay_min > 0 && (
                   <div className="text-muted-cc mt-1" style={{ fontSize: '0.71rem' }}>
                     Weather impact: +{Math.round(route.weather_delay_min)} min
+                  </div>
+                )}
+                {route.alert_delay_min >= 2 && (
+                  <div className="mt-1 fw-semibold" style={{ fontSize: '0.71rem', color: 'var(--risk-med)' }}>
+                    ⚠️ +{Math.round(route.alert_delay_min)}m from active alerts
                   </div>
                 )}
                 {route.departure_advice && (

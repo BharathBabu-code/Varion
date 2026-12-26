@@ -33,6 +33,10 @@ class DisruptionAlertSerializer(serializers.ModelSerializer):
             "affected_zones",
             "affected_modes",
             "severity_multiplier",
+            "category",
+            "trust_level",
+            "report_count",
+            "cleared_votes",
             "summary",
             "expires_at",
             "created_at",
@@ -62,6 +66,12 @@ class SimulationRequestSerializer(serializers.Serializer):
         max_value=getattr(settings, "MAX_MONTE_CARLO_ITERATIONS", 5000),
         default=5000,
     )
+    muted_alert_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        required=False,
+        default=list,
+        max_length=50,
+    )
 
     def validate(self, attrs):
         if attrs["origin_slug"] == attrs["destination_slug"]:
@@ -72,25 +82,34 @@ class SimulationRequestSerializer(serializers.Serializer):
 
 
 class AlertIngestSerializer(serializers.Serializer):
-    raw_text = serializers.CharField(max_length=2000, required=False, allow_blank=True)
+    raw_text = serializers.CharField(max_length=600, required=False, allow_blank=True)
     source_url = serializers.URLField(max_length=500, required=False, allow_blank=True)
     source_name = serializers.CharField(
         max_length=120, required=False, default="Manual Civic Feed"
     )
-    duration_hours = serializers.IntegerField(min_value=1, max_value=48, default=4)
+    duration_hours = serializers.IntegerField(min_value=1, max_value=24, default=3)
+    preview_only = serializers.BooleanField(required=False, default=False)
 
     def validate(self, attrs):
-        raw_text = sanitize_plain_text(attrs.get("raw_text", ""), max_length=2000)
+        raw_text = sanitize_plain_text(attrs.get("raw_text", ""), max_length=600)
         source_url = (attrs.get("source_url") or "").strip()
         if not raw_text and not source_url:
             raise serializers.ValidationError(
                 "Provide either raw_text or an allowlisted HTTPS source_url."
+            )
+        if raw_text and not source_url and len(raw_text) < 10:
+            raise serializers.ValidationError(
+                "Alert text must be at least 10 characters long."
             )
         attrs["raw_text"] = raw_text
         attrs["source_name"] = sanitize_plain_text(
             attrs.get("source_name", "Manual Civic Feed"), max_length=120
         ) or "Manual Civic Feed"
         return attrs
+
+
+class AlertVoteSerializer(serializers.Serializer):
+    vote = serializers.ChoiceField(choices=["still_active", "cleared"])
 
 
 class CommuteChatSerializer(serializers.Serializer):

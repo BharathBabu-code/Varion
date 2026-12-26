@@ -24,6 +24,15 @@ class SSRFValidationError(ValueError):
     """Raised when an external URL fails SSRF or allowlist validation."""
 
 
+ALLOWED_FEED_CONTENT_TYPES = (
+    "text/plain",
+    "application/json",
+    "application/rss+xml",
+    "application/xml",
+    "text/xml",
+)
+
+
 def sanitize_plain_text(value: str, max_length: int = 500) -> str:
     """Strip HTML tags and control characters for safe plain-text storage and rendering."""
     if not isinstance(value, str):
@@ -31,6 +40,20 @@ def sanitize_plain_text(value: str, max_length: int = 500) -> str:
     cleaned = strip_tags(value)
     cleaned = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", cleaned)
     return cleaned.strip()[:max_length]
+
+
+def sanitize_prompt_input(value: str, max_length: int = 600) -> str:
+    """
+    Harden untrusted text before wrapping in XML delimiters:
+    - Strip HTML, XML angle brackets, and delimiter tag substrings.
+    - Collapse excessive repeated characters (spam/obfuscation guard).
+    """
+    cleaned = sanitize_plain_text(value, max_length=max_length)
+    cleaned = re.sub(r"</?\s*untrusted_[a-z_]*\s*/?>?", "", cleaned, flags=re.IGNORECASE)
+    cleaned = cleaned.replace("<", " ").replace(">", " ")
+    cleaned = re.sub(r"(.)\1{5,}", r"\1\1\1", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned[:max_length]
 
 
 def _is_disallowed_ip(ip_str: str) -> bool:
@@ -105,6 +128,10 @@ def safe_fetch_url(url: str) -> str:
     if 300 <= response.status_code < 400:
         raise SSRFValidationError("Redirects are not permitted for external feed fetches.")
     response.raise_for_status()
+
+    content_type = (response.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+    if content_type and content_type not in ALLOWED_FEED_CONTENT_TYPES:
+        raise SSRFValidationError(f"Unsupported feed Content-Type: '{content_type}'.")
 
     chunks = []
     total_bytes = 0

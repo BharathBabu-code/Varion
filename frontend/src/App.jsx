@@ -95,6 +95,7 @@ export default function App() {
   const [simData, setSimData] = useState(null);
   const [selectedRouteIndex, setSelectedRouteIndex] = useState(0);
   const [personalVehicleType, setPersonalVehicleType] = useState('car');
+  const [mutedAlertIds, setMutedAlertIds] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -134,7 +135,8 @@ export default function App() {
       r = riskTolerance,
       st = startLocal,
       dl = deadlineLocal,
-      p = priorityMode
+      p = priorityMode,
+      mutedIds = mutedAlertIds
     ) => {
       if (!oSlug || !dSlug || oSlug === dSlug) return;
       const nowMinStr = getISTInputFromOffset(0);
@@ -160,6 +162,7 @@ export default function App() {
           risk_tolerance: r,
           priority_mode: p,
           iterations: 5000,
+          muted_alert_ids: mutedIds,
         });
         const appliedRoutes = result.routes.map((rt) =>
           rt.is_personal_vehicle && rt.personal_variants?.[personalVehicleType]
@@ -175,7 +178,7 @@ export default function App() {
         setLoading(false);
       }
     },
-    [originSlug, destinationSlug, weatherScenario, riskTolerance, startLocal, deadlineLocal, priorityMode]
+    [originSlug, destinationSlug, weatherScenario, riskTolerance, startLocal, deadlineLocal, priorityMode, mutedAlertIds]
   );
 
   useEffect(() => {
@@ -242,6 +245,23 @@ export default function App() {
       setSimData(updated);
       setSelectedRouteIndex(updated.recommended_route_index ?? 0);
     }
+  };
+
+  const handleToggleMuteAlert = (alertId) => {
+    setMutedAlertIds((prev) => {
+      const next = prev.includes(alertId) ? prev.filter((id) => id !== alertId) : [...prev, alertId];
+      executeSimulation(
+        originSlug,
+        destinationSlug,
+        weatherScenario,
+        riskTolerance,
+        startLocal,
+        deadlineLocal,
+        priorityMode,
+        next
+      );
+      return next;
+    });
   };
 
   const handleTogglePersonalVehicle = (vehicleType) => {
@@ -552,6 +572,8 @@ export default function App() {
 
             <DisruptionFeed
               alerts={alerts}
+              mutedAlertIds={mutedAlertIds}
+              onToggleMuteAlert={handleToggleMuteAlert}
               onAlertIngested={() => {
                 loadReferenceData();
                 executeSimulation();
