@@ -28,6 +28,7 @@ ALERT_CATEGORY_TTL = {
     "vip_breakdown": 1.5,
     "waterlogging": 3.5,
     "maintenance": 7.0,
+    "long_term_infra": 720.0,  # 30-day rolling TTL for major metro/flyover works
     "congestion": 3.0,
     "cleared": 0.5,
 }
@@ -63,7 +64,7 @@ ALLOWED_ZONES = {
 ALLOWED_MODES = {"cab", "auto", "metro", "bus", "walk"}
 
 
-ALLOWED_CATEGORIES = {"vip_breakdown", "waterlogging", "maintenance", "cleared", "congestion"}
+ALLOWED_CATEGORIES = {"vip_breakdown", "waterlogging", "maintenance", "long_term_infra", "cleared", "congestion"}
 
 
 class ParsedDisruptionAlert(BaseModel):
@@ -73,7 +74,7 @@ class ParsedDisruptionAlert(BaseModel):
     affected_zones: List[str] = Field(default_factory=list, max_length=8)
     affected_modes: List[str] = Field(default_factory=list, max_length=5)
     severity_multiplier: float = Field(default=1.0)
-    category: Literal["vip_breakdown", "waterlogging", "maintenance", "cleared", "congestion"] = "congestion"
+    category: Literal["vip_breakdown", "waterlogging", "maintenance", "long_term_infra", "cleared", "congestion"] = "congestion"
     ttl_hours: float = Field(default=3.0)
     is_cleared: bool = False
     summary: str = Field(max_length=320)
@@ -95,7 +96,7 @@ class ParsedDisruptionAlert(BaseModel):
             val = float(v)
         except (TypeError, ValueError):
             return 3.0
-        return round(max(0.5, min(24.0, val)), 2)
+        return round(max(0.5, min(720.0, val)), 2)
 
     @field_validator("category", mode="before")
     @classmethod

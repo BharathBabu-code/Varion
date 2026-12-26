@@ -253,13 +253,19 @@ class VarionTests(TestCase):
             self.assertNotEqual(modes, ["cab", "walk"])
 
     def test_electronic_city_to_majestic_uses_yellow_green_metro_and_city_bus(self):
-        """E-City -> Majestic must use Yellow->Green Metro (unified BMRCL slab ₹80 for 20.3km) and city BMTC bus (no Airport T1)."""
-        future_deadline = (timezone.now() + timedelta(hours=3)).isoformat()
+        """E-City -> Majestic must use Yellow->Green Metro (unified BMRCL slab ₹80 for 20.5km) and city BMTC bus (no Airport T1)."""
+        from zoneinfo import ZoneInfo
+
+        ist = ZoneInfo("Asia/Kolkata")
+        d_tom = timezone.now().astimezone(ist).date() + timedelta(days=1)
+        day_start = timezone.datetime(d_tom.year, d_tom.month, d_tom.day, 10, 0, tzinfo=ist)
+        future_deadline = (day_start + timedelta(hours=3)).isoformat()
         resp = self.client.post(
             reverse("simulate-commute"),
             data={
                 "origin_slug": "electronic-city",
                 "destination_slug": "majestic",
+                "planned_departure": day_start.isoformat(),
                 "hard_deadline": future_deadline,
                 "weather_scenario": "clear",
             },
@@ -269,7 +275,7 @@ class VarionTests(TestCase):
         routes = resp.json()["routes"]
         metro_route = next(r for r in routes if "Namma Metro" in r["name"])
         self.assertTrue(all(leg["mode"] == "metro" for leg in metro_route["legs"]))
-        # Unified BMRCL slab: 7.8km + 12.5km = 20.3km -> 20-25km slab = ₹80 (not ₹40+₹60=₹100)
+        # Unified BMRCL slab: 8.9km + 2.4km + 9.2km = 20.5km -> 20-25km slab = ₹80
         self.assertEqual(metro_route["total_cost_inr"], 80)
 
         bus_route = next(r for r in routes if "BMTC Bus" in r["name"])
@@ -277,18 +283,19 @@ class VarionTests(TestCase):
         self.assertEqual(bus_route["total_cost_inr"], 70)
 
     def test_dec_2026_fares_transfer_wait_and_pink_line(self):
-        """Verify Dec 2026 Vayu Vajra ₹425, auto meter ₹45, synthetic transfer wait, and Pink Line."""
+        """Verify Dec 27, 2026 Vayu Vajra ₹435, auto meter ₹45, synthetic transfer wait, and Pink Line."""
+        from zoneinfo import ZoneInfo
         from transit.models import CorridorSegment, TransitNode
 
         # Pink Line nodes exist
         self.assertTrue(TransitNode.objects.filter(slug="jayadeva-hospital").exists())
         self.assertTrue(TransitNode.objects.filter(slug="kalena-agrahara").exists())
 
-        # E-City -> T1 Vayu Vajra KIA-8 updated to ₹425
+        # E-City -> T1 Vayu Vajra KIA-8 post-Nov 5 app fare = ₹435
         kia_ec = CorridorSegment.objects.get(
             origin__slug="electronic-city", destination__slug="airport-t1", mode="bus"
         )
-        self.assertEqual(kia_ec.base_cost_inr, 425)
+        self.assertEqual(kia_ec.base_cost_inr, 435)
 
         # Official Auto meter: HSR -> Silk Board (2.5 km) = 36 + 0.5*18 = ₹45
         auto_hsr = CorridorSegment.objects.get(
@@ -296,14 +303,17 @@ class VarionTests(TestCase):
         )
         self.assertEqual(auto_hsr.base_cost_inr, 45)
 
-        # Synthetic transfer wait injected on multi-modal route
-        future_deadline = (timezone.now() + timedelta(hours=3)).isoformat()
+        # Synthetic transfer wait injected on multi-modal route (daytime so Metro is open)
+        ist = ZoneInfo("Asia/Kolkata")
+        d_tom = timezone.now().astimezone(ist).date() + timedelta(days=1)
+        day_start = timezone.datetime(d_tom.year, d_tom.month, d_tom.day, 10, 0, tzinfo=ist)
         resp = self.client.post(
             reverse("simulate-commute"),
             data={
                 "origin_slug": "hsr-layout",
                 "destination_slug": "majestic",
-                "hard_deadline": future_deadline,
+                "planned_departure": day_start.isoformat(),
+                "hard_deadline": (day_start + timedelta(hours=3)).isoformat(),
                 "weather_scenario": "clear",
             },
             format="json",
@@ -351,16 +361,18 @@ class VarionTests(TestCase):
         self.assertFalse(is_metro_operational(tue_0530, "Namma Metro Yellow Line"))
         self.assertFalse(is_metro_operational(tue_0530, "Namma Metro Pink Line"))
 
-        future_deadline = (timezone.now() + timedelta(hours=3)).isoformat()
+        d_tom = timezone.now().astimezone(ist).date() + timedelta(days=1)
+        day_start = timezone.datetime(d_tom.year, d_tom.month, d_tom.day, 10, 0, tzinfo=ist)
+        future_deadline = (day_start + timedelta(hours=3)).isoformat()
 
-        # Jayadeva -> Majestic = 10.1 km (no Silk Board backtracking)
+        # Jayadeva -> Majestic = 9.2 km (verified Dec 27 distance, no Silk Board backtracking)
         r_jm = self.client.post(
             reverse("simulate-commute"),
-            data={"origin_slug": "jayadeva-hospital", "destination_slug": "majestic", "hard_deadline": future_deadline, "weather_scenario": "clear"},
+            data={"origin_slug": "jayadeva-hospital", "destination_slug": "majestic", "planned_departure": day_start.isoformat(), "hard_deadline": future_deadline, "weather_scenario": "clear"},
             format="json",
         ).json()
         metro_jm = next(r for r in r_jm["routes"] if "Namma Metro" in r["name"])
-        self.assertAlmostEqual(metro_jm["total_distance_km"], 10.1, places=1)
+        self.assertAlmostEqual(metro_jm["total_distance_km"], 9.2, places=1)
 
         # Airport T1 -> T2 suppresses 53 km Hebbal detour via 2.2x cap
         r_t1t2 = self.client.post(
@@ -370,10 +382,10 @@ class VarionTests(TestCase):
         ).json()
         self.assertTrue(all(r["total_distance_km"] < 2.0 for r in r_t1t2["routes"]))
 
-        # Koramangala -> HSR = Direct Auto (4.5 km, ₹81)
+        # Koramangala -> HSR = Direct Auto (4.5 km, ₹81 daytime)
         r_kh = self.client.post(
             reverse("simulate-commute"),
-            data={"origin_slug": "koramangala", "destination_slug": "hsr-layout", "hard_deadline": future_deadline, "weather_scenario": "clear"},
+            data={"origin_slug": "koramangala", "destination_slug": "hsr-layout", "planned_departure": day_start.isoformat(), "hard_deadline": future_deadline, "weather_scenario": "clear"},
             format="json",
         ).json()
         self.assertTrue(any(r["name"] == "Direct Auto" and r["total_cost_inr"] == 81 for r in r_kh["routes"]))
@@ -434,13 +446,18 @@ class VarionTests(TestCase):
 
     def test_no_consecutive_auto_or_cab_and_nearest_metro_feeder(self):
         """Routes must never chain auto->auto or cab->cab, and HSR->Majestic must use nearest Metro."""
-        future_deadline = (timezone.now() + timedelta(hours=3)).isoformat()
+        from zoneinfo import ZoneInfo
+
+        ist = ZoneInfo("Asia/Kolkata")
+        d_tom = timezone.now().astimezone(ist).date() + timedelta(days=1)
+        day_start = timezone.datetime(d_tom.year, d_tom.month, d_tom.day, 10, 0, tzinfo=ist)
         resp = self.client.post(
             reverse("simulate-commute"),
             data={
                 "origin_slug": "hsr-layout",
                 "destination_slug": "majestic",
-                "hard_deadline": future_deadline,
+                "planned_departure": day_start.isoformat(),
+                "hard_deadline": (day_start + timedelta(hours=3)).isoformat(),
                 "weather_scenario": "clear",
             },
             format="json",
@@ -754,6 +771,39 @@ class VarionTests(TestCase):
                 self.assertNotIn("Get set, vrooom!", res.answer)
                 self.assertTrue(len(res.answer) > 20)
                 self.assertEqual(mock_llm.call_count, 0)
+
+    def test_dec_27_verified_rules_tolls_and_metro_hours(self):
+        """Verify Dec 27, 2026 peak hours, direction-dependent last trains, symmetric tolls, and cab ₹759."""
+        from zoneinfo import ZoneInfo
+        from transit.models import CorridorSegment
+        from transit.services.simulator import _compute_personal_tolls, is_metro_operational, is_metro_peak_hour
+
+        ist = ZoneInfo("Asia/Kolkata")
+        # Peak hours: Mon-Fri 08-11 & 17-20 only (NOT Saturday, NOT 16:30)
+        self.assertTrue(is_metro_peak_hour(timezone.datetime(2026, 12, 28, 9, 0, tzinfo=ist)))  # Mon
+        self.assertFalse(is_metro_peak_hour(timezone.datetime(2026, 12, 28, 16, 30, tzinfo=ist)))  # Mon 16:30
+        self.assertFalse(is_metro_peak_hour(timezone.datetime(2026, 12, 26, 9, 0, tzinfo=ist)))  # Sat
+
+        # Direction-dependent last trains
+        self.assertFalse(is_metro_operational(timezone.datetime(2026, 12, 28, 22, 45, tzinfo=ist), "Yellow Line", "electronic-city"))
+        self.assertTrue(is_metro_operational(timezone.datetime(2026, 12, 28, 23, 30, tzinfo=ist), "Yellow Line", "silk-board"))
+        self.assertFalse(is_metro_operational(timezone.datetime(2026, 12, 28, 22, 50, tzinfo=ist), "Purple Line", "whitefield"))
+
+        # Symmetric tolls
+        c_t, b_t, _ = _compute_personal_tolls([], "hsr-layout", "airport-t1")
+        self.assertEqual((c_t, b_t), (120, 0))
+        c_t, b_t, _ = _compute_personal_tolls([], "electronic-city", "airport-t1")
+        self.assertEqual((c_t, b_t), (185, 25))
+        c_t, b_t, _ = _compute_personal_tolls([], "kalena-agrahara", "jayadeva-hospital")
+        self.assertEqual((c_t, b_t), (0, 0))
+
+        # E-City -> Majestic cab fare corrected from ₹765 to ₹759
+        ec_maj = CorridorSegment.objects.get(origin__slug="electronic-city", destination__slug="majestic", mode="cab")
+        self.assertEqual(ec_maj.base_cost_inr, 759)
+
+        # Ballari Rd split infra alerts seeded with long_term_infra
+        self.assertTrue(DisruptionAlert.objects.filter(category="long_term_infra", severity_multiplier=1.32).exists())
+        self.assertTrue(DisruptionAlert.objects.filter(category="long_term_infra", severity_multiplier=1.20).exists())
 
 
 

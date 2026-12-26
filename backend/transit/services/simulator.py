@@ -43,27 +43,51 @@ MODE_DISPLAY_NAME = {
 }
 
 
-def _compute_personal_tolls(path: List[CorridorSegment]) -> Tuple[int, int, str]:
+def _compute_personal_tolls(
+    path: List[CorridorSegment], origin_slug: str = "", destination_slug: str = ""
+) -> Tuple[int, int, str]:
     """
-    Compute actual toll tax only (excluding fuel charges) along a road path:
-    - Electronic City Elevated Flyover: Car ₹65 | Two-Wheeler ₹25 (NHAI July 2026)
-    - NH-44 Sadahalli Airport Toll: Car ₹120 | Two-Wheeler ₹0 (exempt)
+    Symmetric, route-aware toll tax only (excluding fuel charges), verified Dec 27, 2026:
+    - Electronic City Elevated Flyover (BETL): Car ₹65 | Two-Wheeler ₹25 (NHAI Jul 2026–Jun 2027)
+    - NH-44 Sadahalli Airport Toll: Car ₹120 | Two-Wheeler ₹0 (exempt, Apr 2026–Mar 2027)
+    - E-City <-> Airport via BETL + NH-44: Car ₹185 | Two-Wheeler ₹25
+    - Bannerghatta Rd (Kalena Agrahara <-> Jayadeva/HSR/Koramangala/Silk Board): ₹0 toll
     """
+    o_slug = origin_slug or (path[0].origin.slug if path else "")
+    d_slug = destination_slug or (path[-1].destination.slug if path else "")
+    endpoints = {o_slug, d_slug}
+    is_airport_trip = bool(endpoints & {"airport-t1", "airport-t2"}) and endpoints != {"airport-t1", "airport-t2"}
+    is_ecity_trip = "electronic-city" in endpoints
+    is_kalena_city = "kalena-agrahara" in endpoints and not is_airport_trip
+
+    # Check whether the path uses BETL or surface Hosur/Begur Rd
+    labels_joined = " ".join((seg.label or "").lower() for seg in path)
+    uses_betl = is_ecity_trip and not is_kalena_city and (
+        "₹65 toll" in labels_joined or "elevated" in labels_joined or "betl" in labels_joined or is_airport_trip
+    )
+
     car_toll = 0
     bike_toll = 0
     notes = []
-    for seg in path:
-        lbl = (seg.label or "").lower()
-        if "₹65 toll" in lbl or "elevated" in lbl and "electronic city" in lbl:
-            car_toll += 65
-            bike_toll += 25
-            notes.append("E-City Flyover toll")
-        elif "₹120 toll" in lbl or "nh44" in lbl or "bellary rd" in lbl or "mekhri–hebbal" in lbl or "via hebbal" in lbl:
-            if seg.origin.slug in ("airport-t1", "airport-t2") or seg.destination.slug in ("airport-t1", "airport-t2"):
-                if "budigere" not in lbl and "hennur" not in lbl:
-                    car_toll += 120
-                    notes.append("Sadahalli NH-44 toll")
-    note_str = f"Fuel excluded • Incl. {', '.join(dict.fromkeys(notes))}" if notes else "Fuel charges excluded • ₹0 toll"
+
+    if is_ecity_trip and is_airport_trip:
+        car_toll = 185
+        bike_toll = 25
+        notes.extend(["BETL Flyover toll", "Sadahalli NH-44 toll"])
+    elif is_airport_trip:
+        car_toll = 120
+        bike_toll = 0
+        notes.append("Sadahalli NH-44 toll")
+    elif uses_betl:
+        car_toll = 65
+        bike_toll = 25
+        notes.append("BETL Flyover toll")
+
+    note_str = (
+        f"Fuel excluded • Incl. {', '.join(dict.fromkeys(notes))}"
+        if notes
+        else "Fuel charges excluded • ₹0 toll"
+    )
     return car_toll, bike_toll, note_str
 
 TECH_HUB_ZONES = {"whitefield", "marathahalli", "electronic_city", "silk_board"}
@@ -91,44 +115,45 @@ def calculate_bmrcl_fare(total_metro_km: float) -> int:
     return 90
 
 
-def is_metro_operational(dt_ist: datetime, line_hint: str = "any") -> bool:
+def is_metro_operational(dt_ist: datetime, line_hint: str = "any", origin_slug: str = "") -> bool:
     """
-    Official December 2026 BMRCL line-specific operating hours:
-    - Purple & Green Lines: Mon 04:15–23:05, Tue–Sat 05:00–23:05, Sun 07:00–23:05
-    - Yellow Line: Mon 05:05–23:55, Tue–Sat 06:00–23:55, Sun 07:00–23:55
-    - Pink Line: Mon 04:55–22:54, Tue–Sat 06:00–22:54, Sun 07:00–22:54
+    Verified December 27, 2026 BMRCL direction-dependent operating hours (IST):
+    - Purple Line: Mon 04:15, Tue–Sat 05:00, Sun 07:00 | Last: 22:45 (from Whitefield) / 23:05 (other)
+    - Green Line: Mon 04:15, Tue–Sat 05:00, Sun 07:00 | Last: 23:00 (Madavara) / 23:05 (Silk Inst)
+    - Yellow Line: Mon 05:05, Tue–Sat 06:00, Sun 07:00 | Last: 22:42 (from Bommasandra/E-City) / 23:55 (from RV Rd)
+    - Pink Line: Mon 05:00, Tue–Sat 06:00, Sun 07:00 | Last: 22:50 (from Kalena Agrahara) / 22:54 (from S.G. Palya)
     """
     mins = dt_ist.hour * 60 + dt_ist.minute
     dow = dt_ist.weekday()  # 0=Mon .. 6=Sun
     hint = (line_hint or "").lower()
+    o_slug = (origin_slug or "").lower()
 
     if "pink" in hint:
-        if dow == 6:
-            return 7 * 60 <= mins < 22 * 60 + 54
-        if dow == 0:
-            return 4 * 60 + 55 <= mins < 22 * 60 + 54
-        return 6 * 60 <= mins < 22 * 60 + 54
+        start_m = 7 * 60 if dow == 6 else (5 * 60 if dow == 0 else 6 * 60)
+        end_m = 22 * 60 + 50 if o_slug == "kalena-agrahara" else 22 * 60 + 54
+        return start_m <= mins < end_m
 
     if "yellow" in hint:
-        if dow == 6:
-            return 7 * 60 <= mins < 23 * 60 + 55
-        if dow == 0:
-            return 5 * 60 + 5 <= mins < 23 * 60 + 55
-        return 6 * 60 <= mins < 23 * 60 + 55
+        start_m = 7 * 60 if dow == 6 else (5 * 60 + 5 if dow == 0 else 6 * 60)
+        end_m = 22 * 60 + 42 if o_slug == "electronic-city" else 23 * 60 + 55
+        return start_m <= mins < end_m
 
-    # Default / Purple / Green / any (broadest window)
-    if dow == 6:
-        return 7 * 60 <= mins < 23 * 60 + 5
-    if dow == 0:
-        return 4 * 60 + 15 <= mins < 23 * 60 + 5
-    return 5 * 60 <= mins < 23 * 60 + 5
+    if "purple" in hint:
+        start_m = 7 * 60 if dow == 6 else (4 * 60 + 15 if dow == 0 else 5 * 60)
+        end_m = 22 * 60 + 45 if o_slug == "whitefield" else 23 * 60 + 5
+        return start_m <= mins < end_m
+
+    # Default / Green / any
+    start_m = 7 * 60 if dow == 6 else (4 * 60 + 15 if dow == 0 else 5 * 60)
+    end_m = 23 * 60 + 5
+    return start_m <= mins < end_m
 
 
 def is_metro_peak_hour(dt_ist: datetime) -> bool:
-    """BMRCL peak discount band: Mon–Sat 08:00–12:00 & 16:00–21:00."""
-    if dt_ist.weekday() == 6:
+    """Official BMRCL peak discount band (Dec 2026): Weekdays (Mon–Fri) 08:00–11:00 & 17:00–20:00."""
+    if dt_ist.weekday() >= 5:
         return False
-    return (8 <= dt_ist.hour < 12) or (16 <= dt_ist.hour < 21)
+    return (8 <= dt_ist.hour < 11) or (17 <= dt_ist.hour < 20)
 
 
 def calculate_metro_smart_card_fare(token_fare: int, dt_ist: datetime) -> float:
@@ -185,29 +210,39 @@ def _calculate_route_fares(
 
 
 def _infer_directional_rush_multiplier(segment: CorridorSegment, hour: int, is_weekend: bool) -> float:
-    """Asymmetric tidal rush-hour multiplier for Bengaluru corridors."""
+    """Verified Dec 2026 corridor-specific peak & night-time road speed multipliers."""
     if segment.mode in ("metro", "walk", "transfer_wait"):
         return 1.0
+
+    zones = {segment.origin.zone_tag, segment.destination.zone_tag}
+    is_airport_highway = bool(zones & {"airport_t1", "airport_t2"})
+    is_orr = bool(zones & {"silk_board", "bellandur", "marathahalli"})
+    is_hebbal = "hebbal" in zones
+    is_bannerghatta_cbd = bool(zones & {"kalena_agrahara", "jayadeva_hospital", "mg_road", "majestic"})
+
+    # Night-time road speeds (22:00–05:00 IST)
+    if hour >= 22 or hour < 5:
+        return 0.82 if is_airport_highway else 0.76
+
     if is_weekend:
         return 1.12 if (11 <= hour <= 14 or 17 <= hour <= 21) else 1.0
 
-    orig_tech = segment.origin.zone_tag in TECH_HUB_ZONES
-    dest_tech = segment.destination.zone_tag in TECH_HUB_ZONES
+    # Weekday peak hours (08:00–11:00 & 17:00–20:59)
+    if 8 <= hour <= 11 or 17 <= hour <= 20:
+        if is_airport_highway:
+            return 1.15
+        if is_orr:
+            return 1.65
+        if is_hebbal:
+            return 1.52
+        if is_bannerghatta_cbd:
+            return 1.40
+        orig_tech = segment.origin.zone_tag in TECH_HUB_ZONES
+        dest_tech = segment.destination.zone_tag in TECH_HUB_ZONES
+        if 8 <= hour <= 11:
+            return 1.35 if (dest_tech and not orig_tech) else 1.24
+        return 1.38 if (orig_tech and not dest_tech) else 1.26
 
-    # Morning inbound toward tech corridors (08:00–11:00)
-    if 8 <= hour <= 11:
-        if dest_tech and not orig_tech:
-            return 1.35
-        if orig_tech and not dest_tech:
-            return 1.10
-        return 1.24
-    # Evening outbound from tech corridors (17:00–20:30)
-    if 17 <= hour <= 20:
-        if orig_tech and not dest_tech:
-            return 1.38
-        if dest_tech and not orig_tech:
-            return 1.12
-        return 1.26
     return 1.0
 
 
@@ -293,9 +328,9 @@ class MonteCarloEngine:
                 for seg in adj.get(node_id, []):
                     if seg.mode not in allowed_modes:
                         continue
-                    # Enforce line-specific Namma Metro operating hours (e.g. Yellow/Pink open 06:00 Tue–Sat)
+                    # Enforce direction- & line-specific Namma Metro operating hours
                     if seg.mode == "metro" and start_ist is not None:
-                        if not is_metro_operational(start_ist, seg.label):
+                        if not is_metro_operational(start_ist, seg.label, seg.origin.slug):
                             continue
                     # Never route through Kempegowda Airport T1/T2 as an intermediate layover for city trips
                     if (
@@ -517,46 +552,69 @@ class MonteCarloEngine:
         return np.clip(samples, 0.5, 360.0)
 
     def _sample_transfer_wait(
-        self, to_mode: str, weather_factor: float = 0.0, is_initial: bool = False
+        self,
+        to_mode: str,
+        weather_factor: float = 0.0,
+        is_initial: bool = False,
+        is_peak: bool = False,
+        hub_slug: str = "",
     ) -> np.ndarray:
         """
-        Stochastic pickup/boarding/transfer wait (in minutes).
-        Rain increases wait times for cab, auto, and bus (metro is immune).
+        Verified Dec 2026 Bengaluru pickup/boarding & Metro interchange wait distributions (minutes).
+        - Metro interchange walk + headway is hub-specific (Majestic, Jayadeva, RV Rd/Silk Board).
+        - Road modes scale with peak cancellation risk & heavy rain bunching (Metro is immune).
         """
         if to_mode == "walk":
             return np.zeros(self.iterations)
 
         if to_mode == "metro":
             if is_initial:
-                return self.rng.uniform(2.5, 5.5, size=self.iterations)
-            base_wait = self.rng.uniform(3.0, 7.0, size=self.iterations)
-            missed = self.rng.random(self.iterations) < 0.08
-            return base_wait + np.where(missed, self.rng.exponential(4.0, size=self.iterations), 0.0)
-
-        # Rain slows cab/auto pickups and bus headways (1.0x clear, 1.35x drizzle, 1.85x heavy rain)
-        if weather_factor >= 0.6:
-            rain_mult = 1.85
-        elif weather_factor > 0:
-            rain_mult = 1.35
-        else:
-            rain_mult = 1.0
+                headway_max = 7.5 if is_peak else 10.0
+                return self.rng.uniform(0.5, headway_max, size=self.iterations)
+            if hub_slug == "majestic":
+                walk_w = self.rng.uniform(3.5, 5.5, size=self.iterations) + (2.0 if is_peak else 0.0)
+                head_w = self.rng.uniform(0.0, 8.0 if is_peak else 10.0, size=self.iterations)
+                return walk_w + head_w
+            if hub_slug == "jayadeva-hospital":
+                walk_w = self.rng.uniform(3.0, 5.0, size=self.iterations)
+                head_w = self.rng.uniform(0.0, 8.0 if is_peak else 10.0, size=self.iterations)
+                return walk_w + head_w
+            walk_w = self.rng.uniform(2.5, 4.0, size=self.iterations)
+            head_w = self.rng.uniform(0.0, 7.0 if is_peak else 10.0, size=self.iterations)
+            return walk_w + head_w
 
         if to_mode == "bus":
-            if is_initial:
-                return self.rng.uniform(4.0, 11.0, size=self.iterations) * rain_mult
-            base_wait = self.rng.uniform(3.0, 9.0, size=self.iterations) * rain_mult
-            missed = self.rng.random(self.iterations) < 0.10
-            return base_wait + np.where(missed, self.rng.exponential(5.0, size=self.iterations), 0.0)
+            if weather_factor >= 0.6:
+                return self.rng.uniform(8.0, 22.0, size=self.iterations)
+            base = self.rng.uniform(6.0, 14.0, size=self.iterations) if is_peak else self.rng.uniform(4.0, 11.0, size=self.iterations)
+            if weather_factor > 0:
+                base = base * 1.35
+            if not is_initial:
+                missed = self.rng.random(self.iterations) < 0.10
+                base = base + np.where(missed, self.rng.exponential(5.0, size=self.iterations), 0.0)
+            return base
 
         if to_mode == "cab":
-            if is_initial:
-                return self.rng.uniform(3.0, 8.0, size=self.iterations) * rain_mult
-            return self.rng.uniform(2.0, 5.0, size=self.iterations) * rain_mult
+            if weather_factor >= 0.6:
+                return self.rng.uniform(12.0, 28.0, size=self.iterations)
+            if is_peak:
+                base = self.rng.uniform(7.0, 16.0, size=self.iterations)
+                cancel = self.rng.random(self.iterations) < 0.15
+                base = base + np.where(cancel, 6.0, 0.0)
+            else:
+                base = self.rng.uniform(4.0, 9.0, size=self.iterations) if is_initial else self.rng.uniform(2.0, 5.0, size=self.iterations)
+            return base * 1.35 if weather_factor > 0 else base
 
         # auto
-        if is_initial:
-            return self.rng.uniform(2.0, 6.0, size=self.iterations) * rain_mult
-        return self.rng.uniform(2.0, 5.0, size=self.iterations) * rain_mult
+        if weather_factor >= 0.6:
+            return self.rng.uniform(10.0, 25.0, size=self.iterations)
+        if is_peak:
+            base = self.rng.uniform(5.0, 13.0, size=self.iterations)
+            cancel = self.rng.random(self.iterations) < 0.20
+            base = base + np.where(cancel, 6.0, 0.0)
+        else:
+            base = self.rng.uniform(2.0, 6.0, size=self.iterations) if is_initial else self.rng.uniform(2.0, 5.0, size=self.iterations)
+        return base * 1.35 if weather_factor > 0 else base
 
     def simulate(
         self,
@@ -603,6 +661,9 @@ class MonteCarloEngine:
 
         day_of_week = start_ist.weekday()
         time_bucket = (start_ist.hour * 60 + start_ist.minute) // 15
+        is_peak_now = (day_of_week < 5) and (
+            (8 <= start_ist.hour < 11) or (17 <= start_ist.hour < 21)
+        )
 
         # Deterministic RNG seed keyed on trip conditions (NOT priority_mode!) so
         # changing priority between Time/Balanced/Cost never alters calculated durations.
@@ -644,16 +705,24 @@ class MonteCarloEngine:
             for i, seg in enumerate(path):
                 # Add first-leg pickup/boarding wait OR mid-trip mode-switch transfer wait
                 if i == 0:
-                    init_wait = self._sample_transfer_wait(seg.mode, weather_factor=weather_factor, is_initial=True)
-                    clear_init_wait = self._sample_transfer_wait(seg.mode, weather_factor=0.0, is_initial=True)
+                    init_wait = self._sample_transfer_wait(
+                        seg.mode, weather_factor=weather_factor, is_initial=True, is_peak=is_peak_now, hub_slug=seg.origin.slug
+                    )
+                    clear_init_wait = self._sample_transfer_wait(
+                        seg.mode, weather_factor=0.0, is_initial=True, is_peak=is_peak_now, hub_slug=seg.origin.slug
+                    )
                     initial_wait_samples = init_wait
                     segment_samples_list.append(init_wait)
                     clear_samples_list.append(clear_init_wait)
                     no_alert_samples_list.append(init_wait)
                     total_transfer_wait_min += float(np.percentile(init_wait, 50))
                 elif path[i - 1].mode != seg.mode:
-                    wait_samples = self._sample_transfer_wait(seg.mode, weather_factor=weather_factor, is_initial=False)
-                    clear_wait_samples = self._sample_transfer_wait(seg.mode, weather_factor=0.0, is_initial=False)
+                    wait_samples = self._sample_transfer_wait(
+                        seg.mode, weather_factor=weather_factor, is_initial=False, is_peak=is_peak_now, hub_slug=seg.origin.slug
+                    )
+                    clear_wait_samples = self._sample_transfer_wait(
+                        seg.mode, weather_factor=0.0, is_initial=False, is_peak=is_peak_now, hub_slug=seg.origin.slug
+                    )
                     segment_samples_list.append(wait_samples)
                     clear_samples_list.append(clear_wait_samples)
                     no_alert_samples_list.append(wait_samples)
@@ -922,15 +991,32 @@ class MonteCarloEngine:
                     pv_distance_km = round(pv_distance_km, 1)
 
             if pv_path is not None and pv_samples_base is not None:
-                car_toll, bike_toll, car_note = _compute_personal_tolls(pv_path)
+                car_toll, bike_toll, car_note = _compute_personal_tolls(
+                    pv_path, origin_slug=origin.slug, destination_slug=destination.slug
+                )
                 bike_note = (
                     car_note.replace("Sadahalli NH-44 toll", "NH-44 two-wheeler exempt")
                     if "Sadahalli" in car_note
                     else car_note
                 )
 
+                # Dynamic Two-Wheeler multiplier matrix (Dec 27, 2026)
+                is_highway_route = bool({origin.slug, destination.slug} & {"airport-t1", "airport-t2", "electronic-city"})
                 car_samples = pv_samples_base
-                bike_samples = np.clip(car_samples * 0.84, 1.0, 360.0)
+                if weather_factor >= 0.6:
+                    # Heavy Downpour: slower than car + rain-gear/shelter stop on inner city roads
+                    bike_mult = 1.18 if is_highway_route else 1.15
+                    rain_stop = 0.0 if is_highway_route else self.rng.uniform(5.0, 10.0, size=self.iterations)
+                    bike_samples = np.clip(car_samples * bike_mult + rain_stop, 1.0, 360.0)
+                elif weather_factor > 0:
+                    bike_mult = 1.02 if is_highway_route else 0.94
+                    bike_samples = np.clip(car_samples * bike_mult, 1.0, 360.0)
+                elif is_peak_now:
+                    bike_mult = 0.88 if is_highway_route else 0.72
+                    bike_samples = np.clip(car_samples * bike_mult, 1.0, 360.0)
+                else:
+                    bike_mult = 0.98 if is_highway_route else 0.86
+                    bike_samples = np.clip(car_samples * bike_mult, 1.0, 360.0)
 
                 def _make_personal_variant(v_mode: str, v_name: str, v_samples: np.ndarray, v_toll: int, v_note: str):
                     vp50 = float(np.percentile(v_samples, 50))

@@ -22,6 +22,7 @@ const CATEGORY_LABELS = {
   vip_breakdown: 'VIP / Breakdown',
   waterlogging: 'Waterlogging',
   maintenance: 'Maintenance',
+  long_term_infra: 'Long-Term Infra',
   cleared: 'Cleared',
   congestion: 'Congestion',
 };
