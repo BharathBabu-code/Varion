@@ -34,9 +34,6 @@
   --risk-high: #b84458;
   --risk-high-bg: rgba(184, 68, 88, 0.16);
   --risk-high-text: #e5909e;
-
-  --map-bg: #141622;
-  --map-tile-filter: invert(96%) hue-rotate(180deg) brightness(92%) contrast(88%) saturate(70%);
 }
 
 /* Light Theme: Soothing Warm Ivory-Linen & Muted Plum/Maroon (Relaxing on Eyes) */
@@ -74,9 +71,6 @@
   --risk-high: #9e2f46;
   --risk-high-bg: rgba(158, 47, 70, 0.11);
   --risk-high-text: #781f32;
-
-  --map-bg: #ebe3e0;
-  --map-tile-filter: saturate(78%) contrast(95%);
 }
 
 /* Urgency Overrides: Calm Soothing Sage-Olive Green when ample time; Crimson-Maroon Red when tight/late */
@@ -315,31 +309,8 @@ h1, h2, h3, h4, .brand-font {
   box-shadow: 0 0 0 4px rgba(166, 68, 99, 0.18);
 }
 
-.leaflet-container {
-  background: var(--map-bg) !important;
-  border-radius: 12px;
-  border: 1px solid var(--border-subtle);
-}
-
-.leaflet-tile-pane {
-  filter: var(--map-tile-filter);
-}
-
 .metric-value {
   font-family: 'Outfit', 'DM Sans', sans-serif;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-}
-
-.map-fullscreen-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 100vw;
-  height: 100vh;
-  z-index: 9999;
-  background: var(--bg-canvas);
-  display: flex;
-  flex-direction: column;
-  padding: 1.25rem;
 }

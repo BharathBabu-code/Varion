@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { fetchAlerts, fetchNodes, runSimulation } from './api/client';
 import CommuteAssistant from './components/CommuteAssistant';
-import CorridorMap from './components/CorridorMap';
+import CommuteRaceReplay from './components/CommuteRaceReplay';
 import DisruptionFeed from './components/DisruptionFeed';
 import DistributionChart from './components/DistributionChart';
 import RouteComparisonCards from './components/RouteComparisonCards';
@@ -662,16 +662,13 @@ export default function App() {
                 <Row className="g-4">
                   <Col xs={12} xl={6}>
                     <div className="cc-card p-3 h-100">
-                      <h6 className="fw-bold text-heading-cc mb-1">Route Map</h6>
+                      <h6 className="fw-bold text-heading-cc mb-1">
+                        Live Commute Race
+                      </h6>
                       <small className="text-muted-cc d-block mb-3">
-                        Showing: <strong className="text-heading-cc">{selectedRoute?.name}</strong> ({selectedRoute?.total_distance_km} km)
+                        Vehicles race using your exact displayed travel times and switch modes mid-route.
                       </small>
-                      <CorridorMap
-                        origin={simData.origin}
-                        destination={simData.destination}
-                        routes={simData.routes}
-                        selectedRouteIndex={selectedRouteIndex}
-                      />
+                      <CommuteRaceReplay routes={simData.routes} />
                     </div>
                   </Col>
 
