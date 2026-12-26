@@ -11,3 +11,11 @@ backend/db.sqlite3
 # Node / Vite
 frontend/node_modules/
 frontend/dist/
+
+# Local reference documentation (kept locally, excluded from GitHub)
+ALL_ROUTES_PERMUTATIONS_AND_FORMULAS.md
+ALL_STORED_DISTANCES_MATRIX.md
+BACKEND_ARCHITECTURE_AND_DATA_AUDIT.md
+BENGALURU_TRANSIT_DATA_REFERENCE.md
+CHANGELOG_DEC_2026_AUDIT.md
+CHANGELOG_OFFICIAL_VERIFICATION_DEC26.md
