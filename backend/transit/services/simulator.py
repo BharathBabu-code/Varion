@@ -65,12 +65,50 @@ def calculate_bmrcl_fare(total_metro_km: float) -> int:
     return 90
 
 
-def is_metro_operational(dt_ist: datetime) -> bool:
-    """Namma Metro operating hours: 05:00–23:00 Mon–Sat; 07:00–23:00 Sun."""
-    hour = dt_ist.hour
-    if dt_ist.weekday() == 6:  # Sunday
-        return 7 <= hour < 23
-    return 5 <= hour < 23
+def is_metro_operational(dt_ist: datetime, line_hint: str = "any") -> bool:
+    """
+    Official December 2026 BMRCL line-specific operating hours:
+    - Purple & Green Lines: Mon 04:15–23:05, Tue–Sat 05:00–23:05, Sun 07:00–23:05
+    - Yellow Line: Mon 05:05–23:55, Tue–Sat 06:00–23:55, Sun 07:00–23:55
+    - Pink Line: Mon 04:55–22:54, Tue–Sat 06:00–22:54, Sun 07:00–22:54
+    """
+    mins = dt_ist.hour * 60 + dt_ist.minute
+    dow = dt_ist.weekday()  # 0=Mon .. 6=Sun
+    hint = (line_hint or "").lower()
+
+    if "pink" in hint:
+        if dow == 6:
+            return 7 * 60 <= mins < 22 * 60 + 54
+        if dow == 0:
+            return 4 * 60 + 55 <= mins < 22 * 60 + 54
+        return 6 * 60 <= mins < 22 * 60 + 54
+
+    if "yellow" in hint:
+        if dow == 6:
+            return 7 * 60 <= mins < 23 * 60 + 55
+        if dow == 0:
+            return 5 * 60 + 5 <= mins < 23 * 60 + 55
+        return 6 * 60 <= mins < 23 * 60 + 55
+
+    # Default / Purple / Green / any (broadest window)
+    if dow == 6:
+        return 7 * 60 <= mins < 23 * 60 + 5
+    if dow == 0:
+        return 4 * 60 + 15 <= mins < 23 * 60 + 5
+    return 5 * 60 <= mins < 23 * 60 + 5
+
+
+def is_metro_peak_hour(dt_ist: datetime) -> bool:
+    """BMRCL peak discount band: Mon–Sat 08:00–12:00 & 16:00–21:00."""
+    if dt_ist.weekday() == 6:
+        return False
+    return (8 <= dt_ist.hour < 12) or (16 <= dt_ist.hour < 21)
+
+
+def calculate_metro_smart_card_fare(token_fare: int, dt_ist: datetime) -> float:
+    """Smart Card / NCMC discount: 5% peak, 10% off-peak & Sundays."""
+    discount = 0.05 if is_metro_peak_hour(dt_ist) else 0.10
+    return round(token_fare * (1.0 - discount), 2)
 
 
 def _calculate_route_fares(
@@ -197,7 +235,11 @@ class MonteCarloEngine:
         self.rng = np.random.default_rng()
 
     def _find_candidate_routes(
-        self, origin: TransitNode, destination: TransitNode, metro_open: bool = True
+        self,
+        origin: TransitNode,
+        destination: TransitNode,
+        metro_open: bool = True,
+        start_ist: Optional[datetime] = None,
     ) -> List[Tuple[str, str, List[CorridorSegment]]]:
         """Discover diverse multi-modal candidate routes between origin and destination."""
         segments = list(
@@ -225,6 +267,10 @@ class MonteCarloEngine:
                 for seg in adj.get(node_id, []):
                     if seg.mode not in allowed_modes:
                         continue
+                    # Enforce line-specific Namma Metro operating hours (e.g. Yellow/Pink open 06:00 Tue–Sat)
+                    if seg.mode == "metro" and start_ist is not None:
+                        if not is_metro_operational(start_ist, seg.label):
+                            continue
                     # Never route through Kempegowda Airport T1/T2 as an intermediate layover for city trips
                     if (
                         seg.destination.slug in ("airport-t1", "airport-t2")
@@ -462,11 +508,18 @@ class MonteCarloEngine:
         day_of_week = start_ist.weekday()
         time_bucket = (start_ist.hour * 60 + start_ist.minute) // 15
 
+        # Deterministic RNG seed keyed on trip conditions (NOT priority_mode!) so
+        # changing priority between Time/Balanced/Cost never alters calculated durations.
+        import hashlib
+        seed_key = f"{origin.id}:{destination.id}:{start_ist.date()}:{time_bucket}:{weather_scenario}:{risk_tolerance}:{self.iterations}"
+        seed_int = int(hashlib.sha256(seed_key.encode("utf-8")).hexdigest()[:12], 16) % (2**32)
+        self.rng = np.random.default_rng(seed_int)
+
         active_alerts = list(
             DisruptionAlert.objects.filter(is_active=True, expires_at__gt=now_ist)
         )
 
-        candidates = self._find_candidate_routes(origin, destination, metro_open=metro_open)
+        candidates = self._find_candidate_routes(origin, destination, metro_open=metro_open, start_ist=start_ist)
         if not candidates:
             raise ValueError(
                 f"No multi-modal corridor found between {origin.name} and {destination.name}."
@@ -533,6 +586,12 @@ class MonteCarloEngine:
                 )
 
             total_cost_inr, fare_range_display = _calculate_route_fares(path, start_ist, weather_factor)
+            metro_km_total = sum(s.distance_km for s in path if s.mode == "metro")
+            smart_card_savings = (
+                round(calculate_bmrcl_fare(metro_km_total) - calculate_metro_smart_card_fare(calculate_bmrcl_fare(metro_km_total), start_ist), 2)
+                if metro_km_total > 0
+                else 0.0
+            )
 
             total_samples = np.sum(np.vstack(segment_samples_list), axis=0)
             clear_total_samples = np.sum(np.vstack(clear_samples_list), axis=0)
@@ -589,6 +648,7 @@ class MonteCarloEngine:
                     "total_distance_km": round(total_distance_km, 1),
                     "total_cost_inr": total_cost_inr,
                     "fare_range_display": fare_range_display,
+                    "smart_card_savings_inr": smart_card_savings,
                     "transfer_wait_min": round(total_transfer_wait_min, 1),
                     "p50_min": round(p50, 1),
                     "p80_min": round(p80, 1),
@@ -611,6 +671,18 @@ class MonteCarloEngine:
                     "geometry": route_geometry,
                 }
             )
+
+        # Apply 2.2x detour ratio guardrail (suppresses absurd T1<->T2 53km / adjacent-hub detours)
+        shortest_dist = min(r["total_distance_km"] for r in route_payloads)
+        filtered_indices = [
+            i
+            for i, r in enumerate(route_payloads)
+            if r["total_distance_km"] <= max(1.0, 2.2 * shortest_dist)
+            or r["strategy_key"] == "metro_multimodal"
+        ]
+        if filtered_indices:
+            route_payloads = [route_payloads[i] for i in filtered_indices]
+            raw_route_arrays = [raw_route_arrays[i] for i in filtered_indices]
 
         all_concat = np.concatenate(raw_route_arrays)
         min_x = max(5.0, float(np.percentile(all_concat, 0.5)) - 2.0)

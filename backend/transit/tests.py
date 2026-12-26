@@ -336,6 +336,74 @@ class TailRiskTransitTests(TestCase):
         for r in body["routes"]:
             self.assertNotIn("Namma Metro", r["name"])
 
+    def test_dec_26_topology_detour_cap_and_line_hours(self):
+        """Verify Pink/Yellow fixes, adjacent road edges, 2.2x detour cap, and line-specific Metro hours."""
+        from zoneinfo import ZoneInfo
+        from transit.services.simulator import is_metro_operational
+
+        ist = ZoneInfo("Asia/Kolkata")
+        # Tuesday 05:30 AM: Purple open, Yellow/Pink closed
+        tue_0530 = timezone.datetime(2026, 12, 29, 5, 30, tzinfo=ist)
+        self.assertTrue(is_metro_operational(tue_0530, "Namma Metro Purple Line"))
+        self.assertFalse(is_metro_operational(tue_0530, "Namma Metro Yellow Line"))
+        self.assertFalse(is_metro_operational(tue_0530, "Namma Metro Pink Line"))
+
+        future_deadline = (timezone.now() + timedelta(hours=3)).isoformat()
+
+        # Jayadeva -> Majestic = 10.1 km (no Silk Board backtracking)
+        r_jm = self.client.post(
+            reverse("simulate-commute"),
+            data={"origin_slug": "jayadeva-hospital", "destination_slug": "majestic", "hard_deadline": future_deadline, "weather_scenario": "clear"},
+            format="json",
+        ).json()
+        metro_jm = next(r for r in r_jm["routes"] if "Namma Metro" in r["name"])
+        self.assertAlmostEqual(metro_jm["total_distance_km"], 10.1, places=1)
+
+        # Airport T1 -> T2 suppresses 53 km Hebbal detour via 2.2x cap
+        r_t1t2 = self.client.post(
+            reverse("simulate-commute"),
+            data={"origin_slug": "airport-t1", "destination_slug": "airport-t2", "hard_deadline": future_deadline, "weather_scenario": "clear"},
+            format="json",
+        ).json()
+        self.assertTrue(all(r["total_distance_km"] < 2.0 for r in r_t1t2["routes"]))
+
+        # Koramangala -> HSR = Direct Auto (4.5 km, ₹81)
+        r_kh = self.client.post(
+            reverse("simulate-commute"),
+            data={"origin_slug": "koramangala", "destination_slug": "hsr-layout", "hard_deadline": future_deadline, "weather_scenario": "clear"},
+            format="json",
+        ).json()
+        self.assertTrue(any(r["name"] == "Direct Auto" and r["total_cost_inr"] == 81 for r in r_kh["routes"]))
+
+    def test_priority_change_never_alters_route_metrics(self):
+        """Switching priority_mode must only change is_recommended, never p50/p95/distance/cost."""
+        future_deadline = (timezone.now() + timedelta(hours=3)).isoformat()
+        payload_base = {
+            "origin_slug": "whitefield",
+            "destination_slug": "airport-t2",
+            "hard_deadline": future_deadline,
+            "weather_scenario": "clear",
+        }
+        r_time = self.client.post(
+            reverse("simulate-commute"),
+            data={**payload_base, "priority_mode": "time_reliability"},
+            format="json",
+        ).json()
+        r_cost = self.client.post(
+            reverse("simulate-commute"),
+            data={**payload_base, "priority_mode": "lowest_cost"},
+            format="json",
+        ).json()
+
+        for a, b in zip(r_time["routes"], r_cost["routes"]):
+            self.assertEqual(a["name"], b["name"])
+            self.assertEqual(a["p50_min"], b["p50_min"])
+            self.assertEqual(a["p95_min"], b["p95_min"])
+            self.assertEqual(a["total_distance_km"], b["total_distance_km"])
+            self.assertEqual(a["total_cost_inr"], b["total_cost_inr"])
+
+
+
 
     def test_no_consecutive_auto_or_cab_and_nearest_metro_feeder(self):
         """Routes must never chain auto->auto or cab->cab, and HSR->Majestic must use nearest Metro."""

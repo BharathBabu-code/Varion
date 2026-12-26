@@ -178,9 +178,50 @@ export default function App() {
     executeSimulation(originSlug, destinationSlug, weatherScenario, key, startLocal, deadlineLocal, priorityMode);
   };
 
+  const rerankRoutesForPriority = (data, newPriority) => {
+    if (!data?.routes?.length) return data;
+    const routesCopy = data.routes.map((r) => ({ ...r }));
+    const maxCost = Math.max(...routesCopy.map((r) => r.total_cost_inr || 0), 1);
+    const maxTime = Math.max(...routesCopy.map((r) => r.p50_min || 0), 1);
+
+    const indices = routesCopy.map((_, i) => i);
+    indices.sort((a, b) => {
+      const ra = routesCopy[a];
+      const rb = routesCopy[b];
+      if (newPriority === 'lowest_cost') {
+        return ra.total_cost_inr - rb.total_cost_inr || ra.p50_min - rb.p50_min;
+      }
+      if (newPriority === 'balanced') {
+        const sa = 0.55 * (ra.p50_min / maxTime) + 0.45 * (ra.total_cost_inr / maxCost);
+        const sb = 0.55 * (rb.p50_min / maxTime) + 0.45 * (rb.total_cost_inr / maxCost);
+        return sa - sb;
+      }
+      const sa = 0.55 * ra.p50_min + 0.30 * ra.target_buffer_min + 0.15 * ra.p95_min;
+      const sb = 0.55 * rb.p50_min + 0.30 * rb.target_buffer_min + 0.15 * rb.p95_min;
+      return sa - sb;
+    });
+
+    const newRecIdx = indices[0];
+    routesCopy.forEach((r, idx) => {
+      r.is_recommended = idx === newRecIdx;
+    });
+
+    return {
+      ...data,
+      priority_mode: newPriority,
+      routes: routesCopy,
+      recommended_route_index: newRecIdx,
+    };
+  };
+
   const handlePriorityChange = (key) => {
     setPriorityMode(key);
-    executeSimulation(originSlug, destinationSlug, weatherScenario, riskTolerance, startLocal, deadlineLocal, key);
+    // Re-rank existing simulated routes locally so times, distances, and fares NEVER change.
+    if (simData?.routes?.length) {
+      const updated = rerankRoutesForPriority(simData, key);
+      setSimData(updated);
+      setSelectedRouteIndex(updated.recommended_route_index ?? 0);
+    }
   };
 
   const selectedRoute = simData?.routes?.[selectedRouteIndex] || simData?.routes?.[0];

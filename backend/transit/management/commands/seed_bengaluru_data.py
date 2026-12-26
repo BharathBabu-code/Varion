@@ -142,8 +142,9 @@ class Command(BaseCommand):
         add_seg("indiranagar", "whitefield", "metro", 14.5, 27.0, 2.5, 60, 0.04, "Namma Metro Purple Line (Indiranagar ↔ ITPL)")
         add_seg("electronic-city", "silk-board", "metro", 7.8, 19.0, 2.0, 40, 0.04, "Namma Metro Yellow Line (Electronic City ↔ Silk Board)")
         add_seg("silk-board", "majestic", "metro", 12.5, 27.0, 2.5, 60, 0.04, "Namma Metro Yellow→Green Line (Silk Board ↔ RV Rd ↔ Majestic)")
+        add_seg("jayadeva-hospital", "majestic", "metro", 10.1, 21.0, 2.2, 60, 0.04, "Namma Metro Yellow→Green Line (Jayadeva ↔ RV Rd ↔ Majestic)")
         add_seg("silk-board", "jayadeva-hospital", "metro", 2.4, 6.0, 1.0, 20, 0.04, "Namma Metro Yellow Line (Silk Board ↔ Jayadeva Hospital)")
-        add_seg("kalena-agrahara", "jayadeva-hospital", "metro", 7.5, 14.0, 1.8, 40, 0.04, "Namma Metro Pink Line Elevated (Kalena Agrahara ↔ Jayadeva Hospital)")
+        add_seg("kalena-agrahara", "jayadeva-hospital", "metro", 6.2, 11.5, 1.8, 40, 0.04, "Namma Metro Pink Line Elevated (Kalena Agrahara ↔ Jayadeva Hospital)")
 
         # 2. Auto-Rickshaw Feeders (Official Bengaluru Urban RTA 1 Aug 2025 Meter Tariff: ₹36 + ₹18/km after 2 km)
         for orig, dest, dist, dur, std, wsens, lbl, off in [
@@ -151,9 +152,12 @@ class Command(BaseCommand):
             ("hsr-layout", "indiranagar", 8.2, 26.0, 8.0, 0.95, "Auto via 100ft Rd / Ejipura", (0.004, -0.005)),
             ("silk-board", "indiranagar", 8.5, 28.0, 9.0, 1.0, "Auto via Inner Ring Rd", (0.003, -0.004)),
             ("koramangala", "silk-board", 4.2, 14.0, 4.5, 0.9, "Auto Feeder Koramangala ↔ Silk Board Metro", (0.0, 0.0)),
+            ("koramangala", "hsr-layout", 4.5, 15.0, 5.0, 0.9, "Auto via Agara / 27th Main (Koramangala ↔ HSR)", (0.0, 0.0)),
             ("koramangala", "indiranagar", 5.8, 19.0, 6.0, 0.9, "Auto via Domlur Flyover", (0.002, 0.002)),
             ("koramangala", "mg-road", 6.5, 21.0, 6.5, 0.9, "Auto via Richmond / Residency Rd", (0.0, 0.0)),
             ("koramangala", "jayadeva-hospital", 4.5, 15.0, 4.8, 0.9, "Auto Feeder Koramangala ↔ Jayadeva Hospital Metro", (0.0, 0.0)),
+            ("jayadeva-hospital", "hsr-layout", 4.8, 16.0, 5.0, 0.9, "Auto via BTM / ORR (Jayadeva ↔ HSR Layout)", (0.0, 0.0)),
+            ("indiranagar", "mg-road", 4.2, 14.0, 4.5, 0.9, "Auto via CMH Rd / MG Rd", (0.0, 0.0)),
             ("marathahalli", "whitefield", 6.2, 22.0, 7.5, 1.0, "Auto via Kundalahalli Gate", (0.0, 0.0)),
             ("marathahalli", "indiranagar", 7.8, 25.0, 7.5, 0.95, "Auto via HAL Old Airport Rd", (0.0, 0.0)),
             ("electronic-city", "silk-board", 9.5, 32.0, 9.5, 0.9, "Auto via Hosur Rd (Surface)", (0.0, 0.0)),
@@ -170,8 +174,10 @@ class Command(BaseCommand):
         add_seg("mg-road", "whitefield", "cab", 19.5, 54.0, 18.5, 576, 1.25, "Direct Cab via Old Airport Rd", (0.004, 0.006))
         add_seg("electronic-city", "whitefield", "cab", 26.0, 68.0, 24.0, 768, 1.3, "Direct Cab via ORR / Sarjapur", (-0.01, 0.012))
         add_seg("electronic-city", "mg-road", "cab", 18.5, 48.0, 16.0, 612, 1.15, "Direct Cab via Hosur Rd Elevated (incl. ₹65 toll)", (0.002, -0.005))
+        add_seg("electronic-city", "hsr-layout", "cab", 10.5, 30.0, 10.0, 377, 1.15, "Direct Cab via Hosur Rd Elevated (incl. ₹65 toll)")
         add_seg("electronic-city", "majestic", "cab", 23.5, 60.0, 20.0, 765, 1.2, "Direct Cab via Hosur Rd Elevated–Lalbagh (incl. ₹65 toll)")
         add_seg("hsr-layout", "mg-road", "cab", 10.2, 34.0, 12.0, 303, 1.1, "Direct Cab via Koramangala–Richmond Rd")
+        add_seg("jayadeva-hospital", "mg-road", "cab", 8.5, 28.0, 9.5, 253, 1.15, "Direct Cab via Bannerghatta–Hosur Rd (Jayadeva ↔ MG Rd)")
         add_seg("mg-road", "silk-board", "cab", 9.8, 35.0, 13.0, 291, 1.15, "Direct Cab via Adugodi–Hosur Rd")
         add_seg("majestic", "whitefield", "cab", 23.0, 64.0, 22.0, 679, 1.25, "Direct Cab via KR Puram")
         add_seg("kalena-agrahara", "majestic", "cab", 14.5, 42.0, 14.0, 429, 1.15, "Direct Cab via Bannerghatta Rd")
@@ -230,6 +236,7 @@ class Command(BaseCommand):
         add_seg("mg-road", "whitefield", "bus", 19.5, 56.0, 15.0, 55, 0.95, "BMTC 335E (MG Rd ↔ ITPL)")
         add_seg("majestic", "whitefield", "bus", 23.0, 66.0, 17.0, 65, 0.95, "BMTC 335E / 500C (Majestic ↔ ITPL)")
         add_seg("koramangala", "majestic", "bus", 10.5, 36.0, 11.0, 40, 0.9, "BMTC G-4 / 171 (Koramangala ↔ Majestic)")
+        add_seg("indiranagar", "mg-road", "bus", 4.2, 18.0, 5.5, 20, 0.85, "BMTC City Bus via CMH Rd / MG Rd")
         add_seg("hebbal", "majestic", "bus", 9.3, 30.0, 9.0, 35, 0.85, "BMTC 284 / 401 (Hebbal ↔ Majestic)")
 
         # 5. Walk & Inter-Terminal Shuttle Segments
