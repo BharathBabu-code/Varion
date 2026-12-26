@@ -1,6 +1,6 @@
 """
 Vectorized NumPy/SciPy Monte Carlo Commute Reliability Engine.
-Executes 5,000 stochastic multi-modal iterations per route in <50ms,
+Executes 5,000 correlated stochastic multi-modal iterations per route in <50ms,
 strictly anchored to Indian Standard Time (Asia/Kolkata).
 """
 
@@ -40,8 +40,116 @@ MODE_DISPLAY_NAME = {
     "transfer_wait": "Transfer Wait",
 }
 
+TECH_HUB_ZONES = {"whitefield", "marathahalli", "electronic_city", "silk_board"}
+CORRIDOR_RHO = 0.60  # Gaussian copula correlation across adjacent road segments
 
-def _build_route_title_and_steps(path: List[CorridorSegment], legs_summary: List[dict]) -> Tuple[str, str]:
+
+def calculate_bmrcl_fare(total_metro_km: float) -> int:
+    """Official BMRCL unified distance-slab token fare (eff. 9 Feb 2025; capped at ₹90)."""
+    if total_metro_km <= 2.0:
+        return 10
+    if total_metro_km <= 4.0:
+        return 20
+    if total_metro_km <= 6.0:
+        return 30
+    if total_metro_km <= 8.0:
+        return 40
+    if total_metro_km <= 10.0:
+        return 50
+    if total_metro_km <= 15.0:
+        return 60
+    if total_metro_km <= 20.0:
+        return 70
+    if total_metro_km <= 25.0:
+        return 80
+    return 90
+
+
+def is_metro_operational(dt_ist: datetime) -> bool:
+    """Namma Metro operating hours: 05:00–23:00 Mon–Sat; 07:00–23:00 Sun."""
+    hour = dt_ist.hour
+    if dt_ist.weekday() == 6:  # Sunday
+        return 7 <= hour < 23
+    return 5 <= hour < 23
+
+
+def _calculate_route_fares(
+    path: List[CorridorSegment], start_ist: datetime, weather_factor: float
+) -> Tuple[int, str]:
+    """
+    Calculate unified route fare:
+    - Groups consecutive Namma Metro legs into ONE BMRCL distance-slab fare (max ₹90).
+    - Applies 1.5x night charge for auto (22:00–05:00 IST) and 1.10x for cab (00:00–06:00 IST).
+    - Returns (base_total_inr, fare_range_display) with peak/rain surge range for cabs.
+    """
+    hour = start_ist.hour
+    is_auto_night = hour >= 22 or hour < 5
+    is_cab_night = 0 <= hour < 6
+    is_peak_road = (8 <= hour <= 11) or (17 <= hour <= 21)
+
+    total_inr = 0
+    cab_surge_extra = 0
+    metro_km_accum = 0.0
+
+    for seg in path:
+        if seg.mode == "metro":
+            metro_km_accum += seg.distance_km
+            continue
+
+        if metro_km_accum > 0:
+            total_inr += calculate_bmrcl_fare(metro_km_accum)
+            metro_km_accum = 0.0
+
+        seg_fare = seg.base_cost_inr
+        if seg.mode == "auto" and is_auto_night:
+            seg_fare = int(round(seg_fare * 1.5))
+        elif seg.mode == "cab":
+            if is_cab_night:
+                seg_fare = int(round(seg_fare * 1.10))
+            if is_peak_road or weather_factor > 0:
+                surge_mult = 1.25 + (0.35 if weather_factor >= 0.6 else (0.15 if weather_factor > 0 else 0.0))
+                cab_surge_extra += int(round(seg_fare * (surge_mult - 1.0)))
+
+        total_inr += seg_fare
+
+    if metro_km_accum > 0:
+        total_inr += calculate_bmrcl_fare(metro_km_accum)
+
+    if cab_surge_extra > 0:
+        return total_inr, f"₹{total_inr} – ₹{total_inr + cab_surge_extra}"
+    return total_inr, f"₹{total_inr}"
+
+
+def _infer_directional_rush_multiplier(segment: CorridorSegment, hour: int, is_weekend: bool) -> float:
+    """Asymmetric tidal rush-hour multiplier for Bengaluru corridors."""
+    if segment.mode in ("metro", "walk", "transfer_wait"):
+        return 1.0
+    if is_weekend:
+        return 1.12 if (11 <= hour <= 14 or 17 <= hour <= 21) else 1.0
+
+    orig_tech = segment.origin.zone_tag in TECH_HUB_ZONES
+    dest_tech = segment.destination.zone_tag in TECH_HUB_ZONES
+
+    # Morning inbound toward tech corridors (08:00–11:00)
+    if 8 <= hour <= 11:
+        if dest_tech and not orig_tech:
+            return 1.35
+        if orig_tech and not dest_tech:
+            return 1.10
+        return 1.24
+    # Evening outbound from tech corridors (17:00–20:30)
+    if 17 <= hour <= 20:
+        if orig_tech and not dest_tech:
+            return 1.38
+        if dest_tech and not orig_tech:
+            return 1.12
+        return 1.26
+    return 1.0
+
+
+def _build_route_title_and_steps(
+    path: List[CorridorSegment], legs_summary: List[dict], start_ist: datetime
+) -> Tuple[str, str]:
     """Build a clear human-readable route title and step-by-step mode instructions."""
     mode_names = []
     for seg in path:
@@ -51,10 +159,7 @@ def _build_route_title_and_steps(path: List[CorridorSegment], legs_summary: List
         if not mode_names or mode_names[-1] != m_name:
             mode_names.append(m_name)
 
-    if len(mode_names) == 1:
-        title = f"Direct {mode_names[0]}"
-    else:
-        title = " → ".join(mode_names)
+    title = f"Direct {mode_names[0]}" if len(mode_names) == 1 else " → ".join(mode_names)
 
     step_parts = []
     step_num = 1
@@ -84,7 +189,7 @@ def format_ist_datetime(dt: datetime, ref_ist: datetime) -> str:
 
 
 class MonteCarloEngine:
-    """Finds multi-modal candidate routes and runs vectorized 5,000-iteration simulations."""
+    """Finds multi-modal candidate routes and runs correlated 5,000-iteration simulations."""
 
     def __init__(self, iterations: int = 5000):
         max_iter = getattr(settings, "MAX_MONTE_CARLO_ITERATIONS", 5000)
@@ -92,14 +197,9 @@ class MonteCarloEngine:
         self.rng = np.random.default_rng()
 
     def _find_candidate_routes(
-        self, origin: TransitNode, destination: TransitNode
+        self, origin: TransitNode, destination: TransitNode, metro_open: bool = True
     ) -> List[Tuple[str, str, List[CorridorSegment]]]:
-        """
-        Discover diverse candidate routes between origin and destination:
-        1. Direct / Road-only route (Cab / Auto / Bus)
-        2. Multi-modal Metro-anchored route (Auto/Walk -> Namma Metro -> Walk/Auto)
-        3. Express Bus / Alternative multi-modal route (if distinct)
-        """
+        """Discover diverse multi-modal candidate routes between origin and destination."""
         segments = list(
             CorridorSegment.objects.filter(is_active=True).select_related(
                 "origin", "destination"
@@ -162,6 +262,7 @@ class MonteCarloEngine:
             seen_signatures.add(sig)
             candidates.append((strategy_key, label, path))
 
+        # 1. Direct Cab (1-hop preferred)
         direct_cab_1hop = next(
             (s for s in adj.get(origin.id, []) if s.destination_id == destination.id and s.mode == "cab"),
             None,
@@ -176,10 +277,13 @@ class MonteCarloEngine:
                 road_any = dijkstra({"cab", "auto", "bus"})
                 add_candidate("direct_road", "Direct Road (Cab/Auto)", road_any)
 
-        metro_multi = dijkstra({"metro", "auto", "walk", "transfer_wait"}, prefer_metro_bonus=0.45)
-        if metro_multi and any(s.mode == "metro" for s in metro_multi):
-            add_candidate("metro_multimodal", "Auto + Namma Metro + Walk", metro_multi)
+        # 2. Multi-modal Namma Metro (only if within operating hours)
+        if metro_open:
+            metro_multi = dijkstra({"metro", "auto", "walk", "transfer_wait"}, prefer_metro_bonus=0.45)
+            if metro_multi and any(s.mode == "metro" for s in metro_multi):
+                add_candidate("metro_multimodal", "Auto + Namma Metro + Walk", metro_multi)
 
+        # 3. Direct BMTC / Vayu Vajra Bus (1-hop preferred)
         bus_1hop = next(
             (s for s in adj.get(origin.id, []) if s.destination_id == destination.id and s.mode == "bus"),
             None,
@@ -192,8 +296,11 @@ class MonteCarloEngine:
                 add_candidate("bus_multimodal", "Vayu Vajra / BMTC Bus Corridor", bus_multi)
 
         if len(candidates) < 2:
-            any_path = dijkstra({"cab", "auto", "metro", "bus", "walk", "transfer_wait"})
-            add_candidate("optimal_any", "Mixed Multi-Modal", any_path)
+            fallback_modes = {"cab", "auto", "bus", "walk", "transfer_wait"}
+            if metro_open:
+                fallback_modes.add("metro")
+            any_path = dijkstra(fallback_modes)
+            add_candidate("optimal_any", "Multi-Modal Route", any_path)
 
         return candidates[:3]
 
@@ -217,14 +324,15 @@ class MonteCarloEngine:
                 )
         return mult, matched
 
-    def _sample_segment_vectorized(
-        self,
-        segment: CorridorSegment,
-        day_of_week: int,
-        time_bucket: int,
-        weather_factor: float,
-        alert_mult: float,
-    ) -> np.ndarray:
+    def _get_base_stats_with_fallback(
+        self, segment: CorridorSegment, day_of_week: int, time_bucket: int
+    ) -> Tuple[float, float]:
+        """
+        Fallback hierarchy to eliminate TravelObservation sparsity:
+        1. Exact (segment, day_of_week, time_bucket ± 2)
+        2. Weekday (0..4) / Weekend (5..6) group + time_bucket ± 4
+        3. segment.base_duration_min * directional tidal rush-hour multiplier
+        """
         obs_stats = TravelObservation.objects.filter(
             segment=segment,
             day_of_week=day_of_week,
@@ -232,10 +340,47 @@ class MonteCarloEngine:
             time_bucket__lte=min(95, time_bucket + 2),
         ).aggregate(avg_dur=Avg("observed_duration_min"), std_dur=StdDev("observed_duration_min"))
 
-        base_mean = obs_stats["avg_dur"] or segment.base_duration_min
-        base_std = obs_stats["std_dur"] or segment.base_std_min
-        base_std = max(0.5, float(base_std))
+        hour = time_bucket // 4
+        is_weekend = day_of_week >= 5
+        dir_mult = _infer_directional_rush_multiplier(segment, hour, is_weekend)
 
+        if obs_stats["avg_dur"] is not None:
+            mean_val = float(obs_stats["avg_dur"])
+            std_val = float(obs_stats["std_dur"] or segment.base_std_min)
+            # Blend slightly with directional tidal multiplier when road traffic is skewed
+            if segment.mode in ("cab", "auto", "bus") and dir_mult > 1.25:
+                mean_val = max(mean_val, segment.base_duration_min * dir_mult)
+            return mean_val, max(0.5, std_val)
+
+        # Fallback 2: weekday/weekend group
+        days_group = [5, 6] if is_weekend else [0, 1, 2, 3, 4]
+        group_stats = TravelObservation.objects.filter(
+            segment=segment,
+            day_of_week__in=days_group,
+            time_bucket__gte=max(0, time_bucket - 4),
+            time_bucket__lte=min(95, time_bucket + 4),
+        ).aggregate(avg_dur=Avg("observed_duration_min"), std_dur=StdDev("observed_duration_min"))
+        if group_stats["avg_dur"] is not None:
+            return float(group_stats["avg_dur"]), max(0.5, float(group_stats["std_dur"] or segment.base_std_min))
+
+        # Fallback 3: base_duration * directional rush curve
+        return float(segment.base_duration_min) * dir_mult, max(0.5, float(segment.base_std_min) * dir_mult)
+
+    def _sample_segment_vectorized(
+        self,
+        segment: CorridorSegment,
+        day_of_week: int,
+        time_bucket: int,
+        weather_factor: float,
+        alert_mult: float,
+        z_corridor: np.ndarray,
+    ) -> np.ndarray:
+        """
+        Generate `self.iterations` vectorized travel-time samples (in minutes).
+        Uses a shared corridor latent factor `z_corridor` (Gaussian Copula, ρ=0.60)
+        on road segments so multi-hop road delays stay positively correlated.
+        """
+        base_mean, base_std = self._get_base_stats_with_fallback(segment, day_of_week, time_bucket)
         weather_mult = 1.0 + (weather_factor * segment.weather_sensitivity)
         total_mult = weather_mult * alert_mult
 
@@ -247,23 +392,32 @@ class MonteCarloEngine:
             sigma2 = np.log(1.0 + variance / (mean_eff ** 2))
             sigma = np.sqrt(max(1e-4, sigma2))
             mu = np.log(mean_eff) - 0.5 * sigma2
-            samples = self.rng.lognormal(mean=mu, sigma=sigma, size=self.iterations)
+            z_idio = self.rng.standard_normal(self.iterations)
+            z_corr = CORRIDOR_RHO * z_corridor + np.sqrt(1.0 - CORRIDOR_RHO ** 2) * z_idio
+            samples = np.exp(mu + sigma * z_corr)
         elif segment.mode == "metro":
             std_tight = max(0.4, std_eff * 0.75)
             shape = (mean_eff / std_tight) ** 2
             scale = (std_tight ** 2) / mean_eff
             samples = self.rng.gamma(shape=shape, scale=scale, size=self.iterations)
-        elif segment.mode == "transfer_wait":
-            base_wait = self.rng.uniform(1.0, max(2.0, mean_eff * 1.4), size=self.iterations)
-            missed_mask = self.rng.random(self.iterations) < 0.08
-            missed_penalty = self.rng.exponential(scale=max(3.0, mean_eff), size=self.iterations)
-            samples = base_wait + np.where(missed_mask, missed_penalty, 0.0)
         else:
             shape = (mean_eff / max(0.5, std_eff)) ** 2
             scale = (max(0.5, std_eff) ** 2) / mean_eff
             samples = self.rng.gamma(shape=shape, scale=scale, size=self.iterations)
 
         return np.clip(samples, 0.5, 360.0)
+
+    def _sample_transfer_wait(self, to_mode: str) -> np.ndarray:
+        """Synthetic stochastic transfer/security/headway wait when switching modes."""
+        if to_mode == "metro":
+            base_wait = self.rng.uniform(3.0, 7.0, size=self.iterations)
+            missed = self.rng.random(self.iterations) < 0.08
+            return base_wait + np.where(missed, self.rng.exponential(4.0, size=self.iterations), 0.0)
+        if to_mode == "bus":
+            base_wait = self.rng.uniform(3.0, 9.0, size=self.iterations)
+            missed = self.rng.random(self.iterations) < 0.10
+            return base_wait + np.where(missed, self.rng.exponential(5.0, size=self.iterations), 0.0)
+        return self.rng.uniform(2.0, 5.0, size=self.iterations)
 
     def simulate(
         self,
@@ -275,22 +429,24 @@ class MonteCarloEngine:
         weather_scenario: str = "clear",
         priority_mode: str = "time_reliability",
     ) -> dict:
-        """Run 5,000-iteration Monte Carlo simulation anchored strictly to IST."""
+        """Run 5,000-iteration correlated Monte Carlo simulation anchored strictly to IST."""
         t0 = time.perf_counter()
 
         now_ist = timezone.now().astimezone(IST_TZ)
-        if timezone.is_naive(hard_deadline):
-            deadline_ist = hard_deadline.replace(tzinfo=IST_TZ)
-        else:
-            deadline_ist = hard_deadline.astimezone(IST_TZ)
-
-        if planned_departure is not None:
-            if timezone.is_naive(planned_departure):
-                start_ist = planned_departure.replace(tzinfo=IST_TZ)
-            else:
-                start_ist = planned_departure.astimezone(IST_TZ)
-        else:
-            start_ist = now_ist
+        deadline_ist = (
+            hard_deadline.replace(tzinfo=IST_TZ)
+            if timezone.is_naive(hard_deadline)
+            else hard_deadline.astimezone(IST_TZ)
+        )
+        start_ist = (
+            now_ist
+            if planned_departure is None
+            else (
+                planned_departure.replace(tzinfo=IST_TZ)
+                if timezone.is_naive(planned_departure)
+                else planned_departure.astimezone(IST_TZ)
+            )
+        )
 
         minutes_until_deadline = (deadline_ist - now_ist).total_seconds() / 60.0
         if minutes_until_deadline <= 1.0:
@@ -299,9 +455,9 @@ class MonteCarloEngine:
             raise ValueError("Deadline must be within 7 days from current IST time.")
 
         available_from_start_min = (deadline_ist - start_ist).total_seconds() / 60.0
-
         tol_label, tol_pct = RISK_TOLERANCE_MAP.get(risk_tolerance, RISK_TOLERANCE_MAP["balanced"])
         weather_factor = WEATHER_SEVERITY_FACTOR.get(weather_scenario, 0.0)
+        metro_open = is_metro_operational(start_ist)
 
         day_of_week = start_ist.weekday()
         time_bucket = (start_ist.hour * 60 + start_ist.minute) // 15
@@ -310,7 +466,7 @@ class MonteCarloEngine:
             DisruptionAlert.objects.filter(is_active=True, expires_at__gt=now_ist)
         )
 
-        candidates = self._find_candidate_routes(origin, destination)
+        candidates = self._find_candidate_routes(origin, destination, metro_open=metro_open)
         if not candidates:
             raise ValueError(
                 f"No multi-modal corridor found between {origin.name} and {destination.name}."
@@ -320,29 +476,37 @@ class MonteCarloEngine:
         route_payloads = []
 
         for strategy_key, label, path in candidates:
+            # Shared corridor latent congestion factor (Gaussian Copula) for this route
+            z_corridor = self.rng.standard_normal(self.iterations)
             segment_samples_list = []
             clear_samples_list = []
             legs_summary = []
-            total_cost_inr = 0
             total_distance_km = 0.0
+            total_transfer_wait_min = 0.0
             route_geometry: List[List[float]] = []
 
-            for seg in path:
+            for i, seg in enumerate(path):
+                # Inject synthetic transfer penalty when switching modes (fixes ghost transfer_wait)
+                if i > 0 and path[i - 1].mode != seg.mode:
+                    wait_samples = self._sample_transfer_wait(seg.mode)
+                    segment_samples_list.append(wait_samples)
+                    clear_samples_list.append(wait_samples)
+                    total_transfer_wait_min += float(np.percentile(wait_samples, 50))
+
                 alert_mult, matched_alerts = self._get_active_alert_multiplier(seg, active_alerts)
                 samples = self._sample_segment_vectorized(
-                    seg, day_of_week, time_bucket, weather_factor, alert_mult
+                    seg, day_of_week, time_bucket, weather_factor, alert_mult, z_corridor
                 )
                 clear_samples = (
                     samples
                     if weather_factor == 0.0
-                    else self._sample_segment_vectorized(seg, day_of_week, time_bucket, 0.0, alert_mult)
+                    else self._sample_segment_vectorized(seg, day_of_week, time_bucket, 0.0, alert_mult, z_corridor)
                 )
                 segment_samples_list.append(samples)
                 clear_samples_list.append(clear_samples)
 
                 seg_p50 = float(np.percentile(samples, 50))
                 seg_p95 = float(np.percentile(samples, 95))
-                total_cost_inr += seg.base_cost_inr
                 total_distance_km += seg.distance_km
 
                 if seg.route_geometry:
@@ -368,18 +532,20 @@ class MonteCarloEngine:
                     }
                 )
 
+            total_cost_inr, fare_range_display = _calculate_route_fares(path, start_ist, weather_factor)
+
             total_samples = np.sum(np.vstack(segment_samples_list), axis=0)
             clear_total_samples = np.sum(np.vstack(clear_samples_list), axis=0)
             raw_route_arrays.append(total_samples)
 
             p50 = float(np.percentile(total_samples, 50))
+            mean_val = float(np.mean(total_samples))
             clear_p50 = float(np.percentile(clear_total_samples, 50))
             weather_delay_min = max(0.0, round(p50 - clear_p50, 1))
             p80 = float(np.percentile(total_samples, 80))
             p95 = float(np.percentile(total_samples, 95))
             target_dur = float(np.percentile(total_samples, tol_pct))
 
-            # Exact optimal departure time = deadline - target_buffer (not an arbitrary 24h early!)
             rec_latest_dep = deadline_ist - timedelta(minutes=target_dur)
             rec_window_start = rec_latest_dep - timedelta(minutes=10)
             mins_to_depart = (rec_latest_dep - now_ist).total_seconds() / 60.0
@@ -403,7 +569,8 @@ class MonteCarloEngine:
                     f"{format_ist_datetime(rec_latest_dep, now_ist)} (in {wait_str})."
                 )
 
-            late_on_p50_pct = float(np.mean(total_samples > p50) * 100.0)
+            # Fixed: Skew/mean exceedance instead of broken P50 (~always 50%)
+            late_on_mean_pct = float(np.mean(total_samples > mean_val) * 100.0)
             late_if_now_pct = float(np.mean(total_samples > minutes_until_deadline) * 100.0)
             late_from_start_pct = (
                 100.0
@@ -412,7 +579,7 @@ class MonteCarloEngine:
             )
             can_make_from_start = available_from_start_min >= target_dur
 
-            route_title, mode_steps_summary = _build_route_title_and_steps(path, legs_summary)
+            route_title, mode_steps_summary = _build_route_title_and_steps(path, legs_summary, start_ist)
 
             route_payloads.append(
                 {
@@ -421,15 +588,17 @@ class MonteCarloEngine:
                     "mode_steps_summary": mode_steps_summary,
                     "total_distance_km": round(total_distance_km, 1),
                     "total_cost_inr": total_cost_inr,
+                    "fare_range_display": fare_range_display,
+                    "transfer_wait_min": round(total_transfer_wait_min, 1),
                     "p50_min": round(p50, 1),
                     "p80_min": round(p80, 1),
                     "p95_min": round(p95, 1),
                     "weather_delay_min": weather_delay_min,
                     "target_buffer_min": round(target_dur, 1),
-                    "mean_min": round(float(np.mean(total_samples)), 1),
+                    "mean_min": round(mean_val, 1),
                     "std_min": round(float(np.std(total_samples)), 1),
                     "late_probability_at_target_pct": round(100.0 - tol_pct, 1),
-                    "late_probability_on_average_departure_pct": round(late_on_p50_pct, 1),
+                    "late_probability_on_average_departure_pct": round(late_on_mean_pct, 1),
                     "late_probability_if_leaving_now_pct": round(late_if_now_pct, 1),
                     "late_probability_from_planned_start_pct": round(late_from_start_pct, 1),
                     "can_make_from_planned_start": can_make_from_start,
@@ -471,7 +640,6 @@ class MonteCarloEngine:
                 ),
             )
         else:
-            # Time & Reliability: prioritize fast typical time + bounded worst-case tail
             ranked_indices = sorted(
                 range(len(route_payloads)),
                 key=lambda i: (
@@ -532,6 +700,7 @@ class MonteCarloEngine:
         return {
             "timezone": "Asia/Kolkata (IST)",
             "priority_mode": priority_mode,
+            "metro_operational": metro_open,
             "current_ist_iso": now_ist.isoformat(),
             "current_ist_display": now_ist.strftime("%d %b %Y, %I:%M:%S %p IST"),
             "planned_departure_iso": start_ist.isoformat(),

@@ -250,7 +250,7 @@ class TailRiskTransitTests(TestCase):
             self.assertNotEqual(modes, ["cab", "walk"])
 
     def test_electronic_city_to_majestic_uses_yellow_green_metro_and_city_bus(self):
-        """E-City -> Majestic must use Yellow->Green Metro (no Auto) and city BMTC bus (no Airport T1)."""
+        """E-City -> Majestic must use Yellow->Green Metro (unified BMRCL slab ₹80 for 20.3km) and city BMTC bus (no Airport T1)."""
         future_deadline = (timezone.now() + timedelta(hours=3)).isoformat()
         resp = self.client.post(
             reverse("simulate-commute"),
@@ -266,11 +266,76 @@ class TailRiskTransitTests(TestCase):
         routes = resp.json()["routes"]
         metro_route = next(r for r in routes if "Namma Metro" in r["name"])
         self.assertTrue(all(leg["mode"] == "metro" for leg in metro_route["legs"]))
-        self.assertEqual(metro_route["total_cost_inr"], 70)
+        # Unified BMRCL slab: 7.8km + 12.5km = 20.3km -> 20-25km slab = ₹80 (not ₹40+₹60=₹100)
+        self.assertEqual(metro_route["total_cost_inr"], 80)
 
         bus_route = next(r for r in routes if "BMTC Bus" in r["name"])
         self.assertEqual(len(bus_route["legs"]), 1)
         self.assertEqual(bus_route["total_cost_inr"], 70)
+
+    def test_dec_2026_fares_transfer_wait_and_pink_line(self):
+        """Verify Dec 2026 Vayu Vajra ₹425, auto meter ₹45, synthetic transfer wait, and Pink Line."""
+        from transit.models import CorridorSegment, TransitNode
+
+        # Pink Line nodes exist
+        self.assertTrue(TransitNode.objects.filter(slug="jayadeva-hospital").exists())
+        self.assertTrue(TransitNode.objects.filter(slug="kalena-agrahara").exists())
+
+        # E-City -> T1 Vayu Vajra KIA-8 updated to ₹425
+        kia_ec = CorridorSegment.objects.get(
+            origin__slug="electronic-city", destination__slug="airport-t1", mode="bus"
+        )
+        self.assertEqual(kia_ec.base_cost_inr, 425)
+
+        # Official Auto meter: HSR -> Silk Board (2.5 km) = 36 + 0.5*18 = ₹45
+        auto_hsr = CorridorSegment.objects.get(
+            origin__slug="hsr-layout", destination__slug="silk-board", mode="auto"
+        )
+        self.assertEqual(auto_hsr.base_cost_inr, 45)
+
+        # Synthetic transfer wait injected on multi-modal route
+        future_deadline = (timezone.now() + timedelta(hours=3)).isoformat()
+        resp = self.client.post(
+            reverse("simulate-commute"),
+            data={
+                "origin_slug": "hsr-layout",
+                "destination_slug": "majestic",
+                "hard_deadline": future_deadline,
+                "weather_scenario": "clear",
+            },
+            format="json",
+        )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        metro_multi = next(r for r in resp.json()["routes"] if "Namma Metro" in r["name"])
+        self.assertGreater(metro_multi["transfer_wait_min"], 0.0)
+
+    def test_metro_closed_guardrail_at_night(self):
+        """Namma Metro must not be recommended at 02:30 AM IST."""
+        from zoneinfo import ZoneInfo
+
+        ist = ZoneInfo("Asia/Kolkata")
+        now_ist = timezone.now().astimezone(ist)
+        next_day = now_ist.date() + timedelta(days=1)
+        night_start = timezone.datetime(next_day.year, next_day.month, next_day.day, 2, 30, tzinfo=ist)
+        night_deadline = night_start + timedelta(hours=2)
+
+        resp = self.client.post(
+            reverse("simulate-commute"),
+            data={
+                "origin_slug": "electronic-city",
+                "destination_slug": "majestic",
+                "planned_departure": night_start.isoformat(),
+                "hard_deadline": night_deadline.isoformat(),
+                "weather_scenario": "clear",
+            },
+            format="json",
+        )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        body = resp.json()
+        self.assertFalse(body["metro_operational"])
+        for r in body["routes"]:
+            self.assertNotIn("Namma Metro", r["name"])
+
 
     def test_no_consecutive_auto_or_cab_and_nearest_metro_feeder(self):
         """Routes must never chain auto->auto or cab->cab, and HSR->Majestic must use nearest Metro."""

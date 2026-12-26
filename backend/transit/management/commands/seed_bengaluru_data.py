@@ -1,4 +1,4 @@
-"""Management command to seed verified December 2026 Bengaluru multi-modal transit data."""
+"""Management command to seed verified December 26, 2026 Bengaluru multi-modal transit data."""
 
 from datetime import timedelta
 
@@ -11,7 +11,7 @@ from transit.models import CorridorSegment, DisruptionAlert, TransitNode, Travel
 
 NODES_DATA = [
     ("Silk Board Junction", "silk-board", "silk_board", "junction", 12.9177, 77.6238, "Central Silk Board Yellow Line Metro (operational) & ORR KIA-8 hub"),
-    ("HSR Layout (27th Main)", "hsr-layout", "hsr_layout", "residential", 12.9121, 77.6446, "Nearest metro: Bommanahalli/Central Silk Board; KIA-7A airport bus"),
+    ("HSR Layout (27th Main)", "hsr-layout", "hsr_layout", "residential", 12.9121, 77.6446, "Nearest metro: Silk Board (Yellow Line); KIA-7A airport bus"),
     ("Indiranagar Metro", "indiranagar", "indiranagar", "metro_hub", 12.9784, 77.6408, "Purple Line Metro & Vayu Vajra KIA-4/4A hub"),
     ("MG Road Metro", "mg-road", "mg_road", "metro_hub", 12.9756, 77.6066, "Purple Line Metro (CBD) & KIA-7A Manipal Centre stop"),
     ("Whitefield (ITPL)", "whitefield", "whitefield", "tech_park", 12.9850, 77.7366, "ITPL & Pattandur Agrahara Purple Line Metro (12 hops from Indiranagar)"),
@@ -20,8 +20,11 @@ NODES_DATA = [
     ("Kempegowda Airport T1", "airport-t1", "airport_t1", "airport", 13.1986, 77.7066, "BLR Domestic Terminal T1 (App-cab pickup at P3/P4; 550-700m walk/shuttle)"),
     ("Kempegowda Airport T2", "airport-t2", "airport_t2", "airport", 13.1995, 77.7102, "BLR Terminal T2 (2.1km loop; free 24x7 shuttle from T1 every 5-10 min)"),
     ("Koramangala (Sony World)", "koramangala", "koramangala", "residential", 12.9352, 77.6245, "80ft Rd Junction; served directly by Vayu Vajra KIA-7A"),
-    ("Marathahalli (ORR)", "marathahalli", "marathahalli", "junction", 12.9592, 77.6974, "Kalamandira / Marathahalli Bridge on ORR (Blue Line Phase 2A works)"),
+    ("Marathahalli (ORR)", "marathahalli", "marathahalli", "junction", 12.9592, 77.6974, "Kalamandira / Marathahalli Bridge on ORR (Blue Line Phase 2A trial runs)"),
     ("Majestic Interchange", "majestic", "majestic", "metro_hub", 12.9757, 77.5728, "Nadaprabhu Kempegowda Metro Interchange (Purple ↔ Green) & KIA-9 hub"),
+    # New Pink Line elevated nodes (opened 13 Nov 2026)
+    ("Jayadeva Hospital Interchange", "jayadeva-hospital", "jayadeva_hospital", "metro_hub", 12.9173, 77.5997, "Namma Metro Yellow ↔ Pink Line interchange (elevated section opened 13 Nov 2026)"),
+    ("Kalena Agrahara (Pink Line)", "kalena-agrahara", "kalena_agrahara", "metro_hub", 12.8758, 77.5959, "Namma Metro Pink Line southern elevated terminus (Bannerghatta Rd, opened 13 Nov 2026)"),
 ]
 
 
@@ -36,11 +39,38 @@ def _interp_line(a, b, mid_offset=(0.0, 0.0)):
     ]
 
 
+def _official_auto_meter_fare(distance_km: float) -> int:
+    """Bengaluru Urban RTA official auto meter tariff (eff. 1 Aug 2025): ₹36 first 2 km + ₹18/km."""
+    return int(round(36.0 + max(0.0, distance_km - 2.0) * 18.0))
+
+
+def _time_of_day_multiplier(hour: int, is_weekend: bool, mode: str) -> float:
+    """Smooth Bengaluru hourly congestion curve for seeding all 7 days × 24 hours."""
+    if mode in ("metro", "walk"):
+        return 1.0
+    if is_weekend:
+        if 11 <= hour <= 14 or 17 <= hour <= 21:
+            return 1.15
+        if 0 <= hour <= 6:
+            return 0.85
+        return 1.0
+    # Weekday tidal/peak curve
+    if 8 <= hour <= 10:
+        return 1.30
+    if 17 <= hour <= 20:
+        return 1.35
+    if 11 <= hour <= 16:
+        return 1.08
+    if 21 <= hour <= 22:
+        return 1.02
+    return 0.82
+
+
 class Command(BaseCommand):
-    help = "Seed verified Dec 2026 Bengaluru TransitNodes, 130 CorridorSegments, TravelObservations, and DisruptionAlerts."
+    help = "Seed verified Dec 26, 2026 Bengaluru TransitNodes (incl. Pink Line), CorridorSegments, 7-day TravelObservations, and DisruptionAlerts."
 
     def handle(self, *args, **options):
-        self.stdout.write("Seeding verified December 2026 TailRisk Transit Bengaluru graph...")
+        self.stdout.write("Seeding verified December 26, 2026 TailRisk Transit Bengaluru graph...")
 
         nodes = {}
         for name, slug, zone_tag, hub_type, lat, lng, desc in NODES_DATA:
@@ -105,27 +135,34 @@ class Command(BaseCommand):
                     route_geometry=list(reversed(geom)),
                 )
 
-        # 1. Namma Metro (10 directional rows: 6 Purple Line + 4 Yellow/Green Line via RV Road)
+        # 1. Namma Metro (Purple, Yellow→Green, and NEW Pink Line elevated opened 13 Nov 2026)
+        # Note: Simulator computes unified BMRCL slab fare across consecutive metro segments (max ₹90).
         add_seg("majestic", "mg-road", "metro", 3.8, 8.0, 1.2, 20, 0.03, "Namma Metro Purple Line (Majestic ↔ MG Rd)")
         add_seg("mg-road", "indiranagar", "metro", 3.7, 7.5, 1.2, 20, 0.03, "Namma Metro Purple Line (MG Rd ↔ Indiranagar)")
         add_seg("indiranagar", "whitefield", "metro", 14.5, 27.0, 2.5, 60, 0.04, "Namma Metro Purple Line (Indiranagar ↔ ITPL)")
-        add_seg("electronic-city", "silk-board", "metro", 9.5, 19.0, 2.0, 40, 0.04, "Namma Metro Yellow Line (Electronic City ↔ Silk Board)")
-        add_seg("silk-board", "majestic", "metro", 12.5, 27.0, 2.5, 30, 0.04, "Namma Metro Yellow→Green Line (Silk Board ↔ RV Rd ↔ Majestic)")
+        add_seg("electronic-city", "silk-board", "metro", 7.8, 19.0, 2.0, 40, 0.04, "Namma Metro Yellow Line (Electronic City ↔ Silk Board)")
+        add_seg("silk-board", "majestic", "metro", 12.5, 27.0, 2.5, 60, 0.04, "Namma Metro Yellow→Green Line (Silk Board ↔ RV Rd ↔ Majestic)")
+        add_seg("silk-board", "jayadeva-hospital", "metro", 2.4, 6.0, 1.0, 20, 0.04, "Namma Metro Yellow Line (Silk Board ↔ Jayadeva Hospital)")
+        add_seg("kalena-agrahara", "jayadeva-hospital", "metro", 7.5, 14.0, 1.8, 40, 0.04, "Namma Metro Pink Line Elevated (Kalena Agrahara ↔ Jayadeva Hospital)")
 
-        # 2. Auto-Rickshaw Connectors (Nearest Metro Station feeders — 1 Aug 2025 DTA meter + non-surge app-auto est)
-        add_seg("hsr-layout", "silk-board", "auto", 2.5, 10.0, 3.5, 65, 0.85, "Auto Feeder HSR (27th Main) ↔ Silk Board Metro")
-        add_seg("hsr-layout", "indiranagar", "auto", 8.2, 26.0, 8.0, 165, 0.95, "Auto via 100ft Rd / Ejipura", (0.004, -0.005))
-        add_seg("silk-board", "indiranagar", "auto", 8.5, 28.0, 9.0, 170, 1.0, "Auto via Inner Ring Rd", (0.003, -0.004))
-        add_seg("koramangala", "silk-board", "auto", 4.2, 14.0, 4.5, 95, 0.9, "Auto Feeder Koramangala ↔ Silk Board Metro")
-        add_seg("koramangala", "indiranagar", "auto", 5.8, 19.0, 6.0, 120, 0.9, "Auto via Domlur Flyover", (0.002, 0.002))
-        add_seg("koramangala", "mg-road", "auto", 6.5, 21.0, 6.5, 135, 0.9, "Auto via Richmond / Residency Rd")
-        add_seg("marathahalli", "whitefield", "auto", 6.2, 22.0, 7.5, 130, 1.0, "Auto via Kundalahalli Gate")
-        add_seg("marathahalli", "indiranagar", "auto", 7.8, 25.0, 7.5, 155, 0.95, "Auto via HAL Old Airport Rd")
-        add_seg("electronic-city", "silk-board", "auto", 9.5, 32.0, 9.5, 190, 0.9, "Auto via Hosur Rd (Surface)")
-        add_seg("hebbal", "mg-road", "auto", 8.0, 25.0, 8.0, 160, 0.95, "Auto via Mekhri Circle / Ballari Rd")
-        add_seg("hebbal", "majestic", "auto", 9.3, 27.0, 7.5, 185, 0.95, "Auto via Sankey Tank / Bellary Rd")
+        # 2. Auto-Rickshaw Feeders (Official Bengaluru Urban RTA 1 Aug 2025 Meter Tariff: ₹36 + ₹18/km after 2 km)
+        for orig, dest, dist, dur, std, wsens, lbl, off in [
+            ("hsr-layout", "silk-board", 2.5, 10.0, 3.5, 0.85, "Auto Feeder HSR (27th Main) ↔ Silk Board Metro", (0.0, 0.0)),
+            ("hsr-layout", "indiranagar", 8.2, 26.0, 8.0, 0.95, "Auto via 100ft Rd / Ejipura", (0.004, -0.005)),
+            ("silk-board", "indiranagar", 8.5, 28.0, 9.0, 1.0, "Auto via Inner Ring Rd", (0.003, -0.004)),
+            ("koramangala", "silk-board", 4.2, 14.0, 4.5, 0.9, "Auto Feeder Koramangala ↔ Silk Board Metro", (0.0, 0.0)),
+            ("koramangala", "indiranagar", 5.8, 19.0, 6.0, 0.9, "Auto via Domlur Flyover", (0.002, 0.002)),
+            ("koramangala", "mg-road", 6.5, 21.0, 6.5, 0.9, "Auto via Richmond / Residency Rd", (0.0, 0.0)),
+            ("koramangala", "jayadeva-hospital", 4.5, 15.0, 4.8, 0.9, "Auto Feeder Koramangala ↔ Jayadeva Hospital Metro", (0.0, 0.0)),
+            ("marathahalli", "whitefield", 6.2, 22.0, 7.5, 1.0, "Auto via Kundalahalli Gate", (0.0, 0.0)),
+            ("marathahalli", "indiranagar", 7.8, 25.0, 7.5, 0.95, "Auto via HAL Old Airport Rd", (0.0, 0.0)),
+            ("electronic-city", "silk-board", 9.5, 32.0, 9.5, 0.9, "Auto via Hosur Rd (Surface)", (0.0, 0.0)),
+            ("hebbal", "mg-road", 8.0, 25.0, 8.0, 0.95, "Auto via Mekhri Circle / Ballari Rd", (0.0, 0.0)),
+            ("hebbal", "majestic", 9.3, 27.0, 7.5, 0.95, "Auto via Sankey Tank / Bellary Rd", (0.0, 0.0)),
+        ]:
+            add_seg(orig, dest, "auto", dist, dur, std, _official_auto_meter_fare(dist), wsens, lbl, off)
 
-        # 3. Direct Cab Corridors (60 directional rows: Karnataka Uniform Sedan Tariff + 5% GST + 2026 NHAI Tolls)
+        # 3. Direct Cab Corridors (Karnataka Uniform Sedan Tariff + 5% GST + 2026 NHAI Tolls)
         add_seg("hsr-layout", "whitefield", "cab", 17.5, 52.0, 19.0, 518, 1.25, "Direct Cab via ORR Bellandur–Marathahalli", (-0.008, 0.009))
         add_seg("silk-board", "whitefield", "cab", 19.0, 58.0, 22.0, 562, 1.35, "Direct Cab via ORR (Silk Board ↔ ITPL)", (-0.009, 0.01))
         add_seg("koramangala", "whitefield", "cab", 16.0, 48.0, 16.5, 474, 1.2, "Direct Cab via HAL–Marathahalli", (-0.004, 0.008))
@@ -137,8 +174,10 @@ class Command(BaseCommand):
         add_seg("hsr-layout", "mg-road", "cab", 10.2, 34.0, 12.0, 303, 1.1, "Direct Cab via Koramangala–Richmond Rd")
         add_seg("mg-road", "silk-board", "cab", 9.8, 35.0, 13.0, 291, 1.15, "Direct Cab via Adugodi–Hosur Rd")
         add_seg("majestic", "whitefield", "cab", 23.0, 64.0, 22.0, 679, 1.25, "Direct Cab via KR Puram")
+        add_seg("kalena-agrahara", "majestic", "cab", 14.5, 42.0, 14.0, 429, 1.15, "Direct Cab via Bannerghatta Rd")
+        add_seg("kalena-agrahara", "electronic-city", "cab", 12.0, 34.0, 11.0, 356, 1.15, "Direct Cab via Bannerghatta–Begur Rd")
 
-        # Airport Direct Cab Corridors (Sadahalli ₹120 NHAI toll included on NH-44 routes)
+        # Airport Direct Cab Corridors (Sadahalli ₹120 NHAI toll included on NH-44 routes; removed NICE label)
         add_seg("hebbal", "airport-t1", "cab", 24.5, 35.0, 11.0, 843, 1.1, "Cab via NH44 Airport Expressway (incl. ₹120 toll)")
         add_seg("hebbal", "airport-t2", "cab", 26.0, 39.0, 11.5, 888, 1.1, "Cab via NH44 Airport Expressway T2 (incl. ₹120 toll)")
         add_seg("hsr-layout", "airport-t1", "cab", 43.0, 78.0, 24.0, 1387, 1.25, "Direct Cab via ORR–Hebbal (HSR ↔ T1)", (0.01, -0.01))
@@ -155,12 +194,12 @@ class Command(BaseCommand):
         add_seg("marathahalli", "airport-t2", "cab", 39.5, 72.0, 21.5, 1164, 1.25, "Direct Cab via Budigere Cross (Marathahalli ↔ T2)")
         add_seg("whitefield", "airport-t1", "cab", 37.0, 65.0, 21.0, 1091, 1.25, "Direct Cab via Budigere Cross (Whitefield ↔ T1)")
         add_seg("whitefield", "airport-t2", "cab", 38.5, 69.0, 21.5, 1135, 1.25, "Direct Cab via Budigere Cross (Whitefield ↔ T2)")
-        add_seg("electronic-city", "airport-t1", "cab", 55.0, 95.0, 28.0, 1740, 1.3, "Direct Cab via NICE/ORR–Hebbal (E-City ↔ T1)")
-        add_seg("electronic-city", "airport-t2", "cab", 56.5, 99.0, 28.5, 1784, 1.3, "Direct Cab via NICE/ORR–Hebbal (E-City ↔ T2)")
+        add_seg("electronic-city", "airport-t1", "cab", 55.0, 95.0, 28.0, 1740, 1.3, "Direct Cab via ORR–Hebbal (E-City ↔ T1, incl. ₹120 toll)")
+        add_seg("electronic-city", "airport-t2", "cab", 56.5, 99.0, 28.5, 1784, 1.3, "Direct Cab via ORR–Hebbal (E-City ↔ T2, incl. ₹120 toll)")
         add_seg("majestic", "airport-t1", "cab", 34.0, 60.0, 19.0, 1123, 1.2, "Direct Cab via Bellary Rd (Majestic ↔ T1)")
         add_seg("majestic", "airport-t2", "cab", 35.5, 64.0, 19.5, 1167, 1.2, "Direct Cab via Bellary Rd (Majestic ↔ T2)")
 
-        # 4. BMTC Vayu Vajra Airport Buses (40 directional rows: Sept 2026 Form 3 + Nov 4, 2026 fare revision)
+        # 4. BMTC Vayu Vajra Airport Buses (Sept 2026 Form 3 + Nov 4 / Dec 4, 2026 fare revision; top fare ₹425)
         add_seg("hebbal", "airport-t1", "bus", 26.5, 48.0, 8.0, 200, 0.65, "BMTC Vayu Vajra KIA-9H / All Passing KIA (Hebbal ↔ T1)")
         add_seg("hebbal", "airport-t2", "bus", 28.5, 52.0, 8.5, 200, 0.65, "BMTC Vayu Vajra KIA-9H / All Passing KIA (Hebbal ↔ T2)")
         add_seg("whitefield", "airport-t1", "bus", 40.5, 96.0, 15.5, 320, 0.8, "BMTC Vayu Vajra KIA-15 / KIA-6A (Whitefield ITPL ↔ T1)")
@@ -177,8 +216,8 @@ class Command(BaseCommand):
         add_seg("silk-board", "airport-t2", "bus", 56.5, 104.0, 19.0, 380, 0.85, "BMTC Vayu Vajra KIA-8 (Central Silk Board ↔ T2)")
         add_seg("marathahalli", "airport-t1", "bus", 44.5, 79.0, 15.5, 325, 0.82, "BMTC Vayu Vajra KIA-8 (Marathahalli Bridge ↔ T1)")
         add_seg("marathahalli", "airport-t2", "bus", 46.5, 83.0, 16.0, 325, 0.82, "BMTC Vayu Vajra KIA-8 (Marathahalli Bridge ↔ T2)")
-        add_seg("electronic-city", "airport-t1", "bus", 64.5, 116.0, 21.0, 410, 0.88, "BMTC Vayu Vajra KIA-8 / KIA-8E (Electronic City ↔ T1)")
-        add_seg("electronic-city", "airport-t2", "bus", 66.5, 120.0, 22.0, 410, 0.88, "BMTC Vayu Vajra KIA-8 / KIA-8E (Electronic City ↔ T2)")
+        add_seg("electronic-city", "airport-t1", "bus", 64.5, 116.0, 21.0, 425, 0.88, "BMTC Vayu Vajra KIA-8 / KIA-8E (Electronic City ↔ T1)")
+        add_seg("electronic-city", "airport-t2", "bus", 66.5, 120.0, 22.0, 425, 0.88, "BMTC Vayu Vajra KIA-8 / KIA-8E (Electronic City ↔ T2)")
         add_seg("majestic", "airport-t1", "bus", 33.0, 60.0, 11.5, 305, 0.75, "BMTC Vayu Vajra KIA-9 (Majestic ↔ T1)")
         add_seg("majestic", "airport-t2", "bus", 35.0, 65.0, 12.0, 305, 0.75, "BMTC Vayu Vajra KIA-9 (Majestic ↔ T2)")
 
@@ -193,48 +232,50 @@ class Command(BaseCommand):
         add_seg("koramangala", "majestic", "bus", 10.5, 36.0, 11.0, 40, 0.9, "BMTC G-4 / 171 (Koramangala ↔ Majestic)")
         add_seg("hebbal", "majestic", "bus", 9.3, 30.0, 9.0, 35, 0.85, "BMTC 284 / 401 (Hebbal ↔ Majestic)")
 
-        # 5. Walk & Inter-Terminal Shuttle Segments (4 directional rows)
+        # 5. Walk & Inter-Terminal Shuttle Segments
         add_seg("hsr-layout", "silk-board", "walk", 2.2, 25.0, 3.0, 0, 0.7, "Walk HSR Layout (27th Main) ↔ Silk Board")
         add_seg("airport-t1", "airport-t2", "walk", 0.7, 12.0, 3.0, 0, 0.3, "BLR Free Inter-Terminal Shuttle / Walkway T1 ↔ T2")
 
-        # 6. Seed synthetic-bootstrapped TravelObservations across rush/off-peak buckets
+        # 6. Seed all 7 days × 24 hourly buckets (Weekday vs Weekend profiles — fixes sparsity!)
+        TravelObservation.objects.all().delete()
         rng = np.random.default_rng(42)
         obs_batch = []
         now = timezone.now()
-        sample_buckets = [36, 40, 48, 72, 76]  # 09:00, 10:00, 12:00, 18:00, 19:00
-        for seg in CorridorSegment.objects.all():
-            for dow in (0, 2, 4):
-                for bucket in sample_buckets:
-                    is_rush = bucket in (36, 40, 72, 76)
-                    rush_mult = 1.28 if (is_rush and seg.mode in ("cab", "auto", "bus")) else 1.0
-                    mean = seg.base_duration_min * rush_mult
-                    std = max(0.5, seg.base_std_min * rush_mult)
-                    for _ in range(3):
-                        dur = float(np.clip(rng.normal(mean, std), 0.5, 300.0))
-                        obs_batch.append(
-                            TravelObservation(
-                                segment=seg,
-                                day_of_week=dow,
-                                time_bucket=bucket,
-                                rainfall_mm=0.0,
-                                event_flag="rush_hour" if is_rush else "",
-                                observed_duration_min=round(dur, 2),
-                                recorded_at=now,
-                            )
+        segments = list(CorridorSegment.objects.all())
+        for seg in segments:
+            for dow in range(7):
+                is_weekend = dow >= 5
+                for hour in range(24):
+                    bucket = hour * 4
+                    tod_mult = _time_of_day_multiplier(hour, is_weekend, seg.mode)
+                    mean = seg.base_duration_min * tod_mult
+                    std = max(0.5, seg.base_std_min * tod_mult)
+                    dur = float(np.clip(rng.normal(mean, std * 0.35), 0.5, 300.0))
+                    is_rush = (not is_weekend) and (8 <= hour <= 10 or 17 <= hour <= 20)
+                    obs_batch.append(
+                        TravelObservation(
+                            segment=seg,
+                            day_of_week=dow,
+                            time_bucket=bucket,
+                            rainfall_mm=0.0,
+                            event_flag="rush_hour" if is_rush else ("weekend" if is_weekend else ""),
+                            observed_duration_min=round(dur, 2),
+                            recorded_at=now,
                         )
-        TravelObservation.objects.bulk_create(obs_batch)
+                    )
+        TravelObservation.objects.bulk_create(obs_batch, batch_size=2000)
 
-        # 7. Seed verified December 2026 DisruptionAlerts
+        # 7. Seed verified December 26, 2026 DisruptionAlerts
         DisruptionAlert.objects.all().delete()
         alerts_data = [
             {
-                "title": "Outer Ring Road Blue Line Metro Barricading (Silk Board – Bellandur – Marathahalli)",
-                "raw_text": "Active BMRCL Phase 2A viaduct/station works narrow ORR carriageways between Silk Board, Bellandur, and Marathahalli, causing 1.30x road delay.",
-                "source_name": "BTP / BMRCL Phase 2A Advisory",
+                "title": "ORR Blue Line Phase 2A Trial Runs & Station-Finishing Works",
+                "raw_text": "Blue Line Phase 2A (Central Silk Board to KR Puram) began trial runs in Nov 2026. Major viaduct barricading has cleared; localized station-finishing and skywalk works cause moderate ORR delays (1.18x).",
+                "source_name": "BMRCL / BTP Phase 2A Update",
                 "affected_zones": ["marathahalli", "bellandur", "silk_board"],
                 "affected_modes": ["cab", "auto", "bus"],
-                "severity_multiplier": 1.30,
-                "summary": "Active BMRCL Phase 2A viaduct/station works narrow ORR carriageways (1.30x road delay). Retain 1.45x ORR Waterlogging only during Monsoon.",
+                "severity_multiplier": 1.18,
+                "summary": "Blue Line Phase 2A trial runs active since Nov 2026; localized station-finishing bottlenecks along ORR (1.18x road delay).",
                 "hours": 12,
             },
             {
@@ -248,13 +289,13 @@ class Command(BaseCommand):
                 "hours": 12,
             },
             {
-                "title": "Namma Metro Purple & Yellow Lines Running Normal Schedule",
-                "raw_text": "Purple Line (4-6 min peak headway) and Yellow Line (6-7 min peak headway, opened 11 Aug 2025) operating with high schedule reliability unaffected by road barricading.",
+                "title": "Namma Metro Purple, Yellow & Pink Lines Running Normal Schedule",
+                "raw_text": "Purple Line (4-6 min peak), Yellow Line (6-7 min peak), and Pink Line elevated section (Kalena Agrahara to Jayadeva/Tavarekere, opened 13 Nov 2026) operating normally; Pink Line underground trial runs underway.",
                 "source_name": "BMRCL Operations",
-                "affected_zones": ["whitefield", "indiranagar", "mg_road", "majestic", "silk_board", "electronic_city"],
+                "affected_zones": ["whitefield", "indiranagar", "mg_road", "majestic", "silk_board", "electronic_city", "jayadeva_hospital", "kalena_agrahara"],
                 "affected_modes": ["metro"],
                 "severity_multiplier": 0.95,
-                "summary": "Purple Line (4–6 min peak headway) and Yellow Line (6–7 min peak headway) operating with high schedule stability (0.95x).",
+                "summary": "Purple, Yellow, and Pink Line (elevated opened 13 Nov 2026) operating with high schedule stability (0.95x). Underground Pink Line in trial runs.",
                 "hours": 12,
             },
         ]

@@ -1,6 +1,6 @@
 import React from 'react';
 import { Badge, Col, Row } from 'react-bootstrap';
-import { CheckCircle2, Clock, IndianRupee, MapPin, ShieldAlert } from 'lucide-react';
+import { CheckCircle2, Clock, MapPin, ShieldAlert } from 'lucide-react';
 
 function getRiskBadgeClass(latePct) {
   if (latePct <= 15) return 'risk-badge-low';
@@ -19,7 +19,8 @@ export default function RouteComparisonCards({
     <Row className="g-3">
       {routes.map((route, idx) => {
         const isSelected = idx === selectedRouteIndex;
-        const riskClass = getRiskBadgeClass(route.late_probability_on_average_departure_pct);
+        const lateRiskPct = route.late_probability_from_planned_start_pct ?? route.late_probability_on_average_departure_pct;
+        const riskClass = getRiskBadgeClass(lateRiskPct);
 
         return (
           <Col key={route.strategy_key} xs={12} md={routes.length === 2 ? 6 : 4}>
@@ -56,7 +57,7 @@ export default function RouteComparisonCards({
                     </Badge>
                   ) : (
                     <Badge bg="" className={`${riskClass} d-flex align-items-center gap-1 px-2 py-1`}>
-                      <ShieldAlert size={12} /> {Math.round(route.late_probability_on_average_departure_pct)}% Delay Risk
+                      <ShieldAlert size={12} /> {Math.round(lateRiskPct)}% Miss Risk
                     </Badge>
                   )}
                 </div>
@@ -85,9 +86,8 @@ export default function RouteComparisonCards({
                   </div>
                   <div className="col-4">
                     <div className="text-muted-cc" style={{ fontSize: '0.72rem' }}>Est. Fare</div>
-                    <div className="metric-value fs-5 text-heading-cc d-flex align-items-center">
-                      <IndianRupee size={14} className="me-1" />
-                      {route.total_cost_inr}
+                    <div className="metric-value text-heading-cc" style={{ fontSize: route.fare_range_display?.includes('–') ? '0.92rem' : '1.15rem' }}>
+                      {route.fare_range_display || `₹${route.total_cost_inr}`}
                     </div>
                   </div>
                 </div>
@@ -102,6 +102,11 @@ export default function RouteComparisonCards({
                     {route.recommended_latest_departure_display}
                   </span>
                 </div>
+                {route.transfer_wait_min > 0 && (
+                  <div className="text-muted-cc mt-1" style={{ fontSize: '0.72rem' }}>
+                    Includes ~{Math.round(route.transfer_wait_min)} min transfer / boarding wait
+                  </div>
+                )}
                 {route.weather_delay_min > 0 && (
                   <div className="text-muted-cc mt-1" style={{ fontSize: '0.72rem' }}>
                     Weather impact: +{Math.round(route.weather_delay_min)} min

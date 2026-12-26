@@ -546,8 +546,14 @@ export default function App() {
                     <Col xs={6} sm={3}>
                       <div className="cc-subcard p-2 px-3">
                         <div className="text-muted-cc" style={{ fontSize: '0.72rem' }}>Estimated Fare</div>
-                        <div className="metric-value fs-5" style={{ color: 'var(--risk-low)' }}>
-                          ₹{recommendedRoute?.total_cost_inr}
+                        <div
+                          className="metric-value"
+                          style={{
+                            color: 'var(--risk-low)',
+                            fontSize: recommendedRoute?.fare_range_display?.includes('–') ? '1.0rem' : '1.25rem',
+                          }}
+                        >
+                          {recommendedRoute?.fare_range_display || `₹${recommendedRoute?.total_cost_inr}`}
                         </div>
                       </div>
                     </Col>
