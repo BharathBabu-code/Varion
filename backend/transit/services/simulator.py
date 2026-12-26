@@ -499,6 +499,8 @@ class MonteCarloEngine:
             raise ValueError("Must Arrive By time must be in the future (IST).")
         if minutes_until_deadline > 7 * 24 * 60:
             raise ValueError("Deadline must be within 7 days from current IST time.")
+        if planned_departure is not None and (now_ist - start_ist).total_seconds() > 120.0:
+            raise ValueError("Start Time cannot be in the past (IST).")
 
         available_from_start_min = (deadline_ist - start_ist).total_seconds() / 60.0
         tol_label, tol_pct = RISK_TOLERANCE_MAP.get(risk_tolerance, RISK_TOLERANCE_MAP["balanced"])

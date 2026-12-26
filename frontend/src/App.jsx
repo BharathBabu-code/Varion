@@ -80,6 +80,7 @@ const PRIORITY_OPTIONS = [
 export default function App() {
   const [theme, setTheme] = useState(() => localStorage.getItem('tailrisk-theme') || 'dark');
   const [istNow, setIstNow] = useState(() => getISTClockString());
+  const [minISTInput, setMinISTInput] = useState(() => getISTInputFromOffset(0));
 
   const [nodes, setNodes] = useState([]);
   const [alerts, setAlerts] = useState([]);
@@ -98,7 +99,10 @@ export default function App() {
 
   useEffect(() => {
     const timer = setInterval(() => {
+      const nextMin = getISTInputFromOffset(0);
       setIstNow(getISTClockString());
+      setMinISTInput(nextMin);
+      setStartLocal((prev) => (prev && prev < nextMin ? nextMin : prev));
     }, 1000);
     return () => clearInterval(timer);
   }, []);
@@ -132,6 +136,15 @@ export default function App() {
       p = priorityMode
     ) => {
       if (!oSlug || !dSlug || oSlug === dSlug) return;
+      const nowMinStr = getISTInputFromOffset(0);
+      if (st && st < nowMinStr) {
+        setError('Start Time cannot be before the current time (IST).');
+        return;
+      }
+      if (dl && dl <= nowMinStr) {
+        setError('Must Arrive By time must be after the current time (IST).');
+        return;
+      }
       setLoading(true);
       setError('');
       try {
@@ -239,6 +252,11 @@ export default function App() {
     document.documentElement.setAttribute('data-urgency', isUrgent ? 'urgent' : 'calm');
   }, [isUrgent]);
 
+  useEffect(() => {
+    const wAttr = simData?.weather_scenario || 'clear';
+    document.documentElement.setAttribute('data-weather', wAttr);
+  }, [simData?.weather_scenario]);
+
   return (
     <div className="pb-5">
       {/* Top Header */}
@@ -282,16 +300,17 @@ export default function App() {
           </div>
 
           <div className="d-flex flex-wrap align-items-center gap-2">
-            {/* Live IST Clock */}
+            {/* Live IST Clock with Pulsing Telemetry Dot */}
             <div
               className="d-flex align-items-center gap-2 rounded-pill px-3 py-1"
               style={{
-                background: 'var(--pill-active-bg)',
-                border: '1px solid var(--border-glow)',
+                background: 'var(--bg-surface-elevated)',
+                border: '1px solid var(--border-subtle)',
                 fontSize: '0.78rem',
               }}
             >
-              <Clock size={14} className="text-accent-cc" />
+              <span className="live-dot" aria-hidden="true" />
+              <Clock size={14} strokeWidth={1.75} className="text-accent-cc" />
               <span className="fw-semibold text-heading-cc" style={{ fontVariantNumeric: 'tabular-nums' }}>
                 {istNow} IST
               </span>
@@ -369,8 +388,17 @@ export default function App() {
                   </Form.Label>
                   <Form.Control
                     type="datetime-local"
+                    min={minISTInput}
                     value={startLocal}
-                    onChange={(e) => setStartLocal(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val && val < minISTInput) {
+                        setStartLocal(minISTInput);
+                        setError('Start Time cannot be before the current time (IST).');
+                      } else {
+                        setStartLocal(val);
+                      }
+                    }}
                   />
                 </Form.Group>
 
@@ -380,8 +408,17 @@ export default function App() {
                   </Form.Label>
                   <Form.Control
                     type="datetime-local"
+                    min={minISTInput}
                     value={deadlineLocal}
-                    onChange={(e) => setDeadlineLocal(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val && val < minISTInput) {
+                        setDeadlineLocal(minISTInput);
+                        setError('Must Arrive By time cannot be before the current time (IST).');
+                      } else {
+                        setDeadlineLocal(val);
+                      }
+                    }}
                   />
                 </Form.Group>
 
@@ -662,12 +699,6 @@ export default function App() {
                 <Row className="g-4">
                   <Col xs={12} xl={6}>
                     <div className="cc-card p-3 h-100">
-                      <h6 className="fw-bold text-heading-cc mb-1">
-                        Live Commute Race
-                      </h6>
-                      <small className="text-muted-cc d-block mb-3">
-                        Vehicles race using your exact displayed travel times and switch modes mid-route.
-                      </small>
                       <CommuteRaceReplay routes={simData.routes} />
                     </div>
                   </Col>

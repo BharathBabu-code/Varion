@@ -21,31 +21,52 @@ ChartJS.register(
   Legend
 );
 
-const ROUTE_COLORS = [
-  { border: '#c59b49', fill: 'rgba(197, 155, 73, 0.2)' },
-  { border: '#b84458', fill: 'rgba(184, 68, 88, 0.17)' },
-  { border: '#4a5d8a', fill: 'rgba(74, 93, 138, 0.17)' },
-];
+function getModeStroke(name, isDark) {
+  const n = (name || '').toLowerCase();
+  if (n.includes('metro')) return isDark ? '#a78bfa' : '#7c3aed';
+  if (n.includes('bus')) return isDark ? '#38bdf8' : '#0284c7';
+  if (n.includes('auto')) return isDark ? '#facc15' : '#ca8a04';
+  return isDark ? '#cbd5e1' : '#334155';
+}
+
+function buildRiskGradient(ctx, chartArea, isDark, isPrimary) {
+  if (!chartArea) {
+    return isDark ? 'rgba(52, 211, 153, 0.16)' : 'rgba(15, 118, 110, 0.12)';
+  }
+  const grad = ctx.createLinearGradient(chartArea.left, 0, chartArea.right, 0);
+  if (isPrimary) {
+    // Multi-zone horizontal gradient: Sage (P50) -> Amber (buffer) -> Crimson (tail-risk)
+    grad.addColorStop(0, isDark ? 'rgba(52, 211, 153, 0.34)' : 'rgba(15, 118, 110, 0.28)');
+    grad.addColorStop(0.45, isDark ? 'rgba(251, 191, 36, 0.26)' : 'rgba(180, 83, 9, 0.2)');
+    grad.addColorStop(1, isDark ? 'rgba(251, 113, 133, 0.3)' : 'rgba(190, 18, 60, 0.24)');
+  } else {
+    grad.addColorStop(0, isDark ? 'rgba(148, 163, 184, 0.08)' : 'rgba(71, 85, 105, 0.07)');
+    grad.addColorStop(1, isDark ? 'rgba(251, 113, 133, 0.12)' : 'rgba(190, 18, 60, 0.1)');
+  }
+  return grad;
+}
 
 export default function DistributionChart({ xAxisMinutes, routes, theme = 'dark' }) {
   if (!xAxisMinutes?.length || !routes?.length) return null;
 
   const isDark = theme === 'dark';
-  const tickColor = isDark ? '#b4bfd4' : '#624651';
-  const gridColor = isDark ? 'rgba(148, 163, 184, 0.08)' : 'rgba(124, 36, 64, 0.08)';
+  const tickColor = isDark ? '#94a3b8' : '#475569';
+  const gridColor = isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(15, 23, 42, 0.06)';
 
-  const datasets = routes.map((route, idx) => {
-    const palette = route.is_recommended
-      ? ROUTE_COLORS[0]
-      : ROUTE_COLORS[(idx % 2) + 1];
+  const datasets = routes.map((route) => {
+    const stroke = getModeStroke(route.name, isDark);
+    const isPrimary = Boolean(route.is_recommended);
     return {
-      label: `${route.name} (Usually ${Math.round(route.p50_min)} min, up to ${Math.round(route.p95_min)} min)`,
+      label: `${route.name} (Usually ${Math.round(route.p50_min)}m, up to ${Math.round(route.p95_min)}m)`,
       data: route.distribution_bins,
-      borderColor: palette.border,
-      backgroundColor: palette.fill,
-      borderWidth: route.is_recommended ? 2.6 : 2,
+      borderColor: stroke,
+      backgroundColor: (context) => {
+        const { ctx, chartArea } = context.chart;
+        return buildRiskGradient(ctx, chartArea, isDark, isPrimary);
+      },
+      borderWidth: isPrimary ? 2.8 : 2,
       fill: true,
-      tension: 0.38,
+      tension: 0.4,
       pointRadius: 0,
       pointHoverRadius: 4,
     };
@@ -70,15 +91,18 @@ export default function DistributionChart({ xAxisMinutes, routes, theme = 'dark'
           color: tickColor,
           usePointStyle: true,
           boxWidth: 8,
-          font: { family: 'Inter, sans-serif', size: 12 },
+          font: { family: 'DM Sans, sans-serif', size: 12 },
         },
       },
       tooltip: {
-        backgroundColor: isDark ? 'rgba(16, 20, 32, 0.95)' : 'rgba(45, 28, 35, 0.94)',
-        titleColor: '#f8fafc',
-        bodyColor: '#e8ecf4',
-        borderColor: 'rgba(166, 68, 99, 0.35)',
+        backgroundColor: isDark ? '#111827' : '#ffffff',
+        titleColor: isDark ? '#f1f5f9' : '#0f172a',
+        bodyColor: isDark ? '#cbd5e1' : '#334155',
+        borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.12)',
         borderWidth: 1,
+        titleFont: { family: 'Outfit, sans-serif', weight: 600, size: 12 },
+        bodyFont: { family: 'DM Sans, sans-serif', size: 12 },
+        padding: 10,
         callbacks: {
           label: (ctx) => `${ctx.dataset.label.split(' (')[0]}: ${ctx.parsed.y.toFixed(1)}% chance`,
         },
@@ -86,26 +110,33 @@ export default function DistributionChart({ xAxisMinutes, routes, theme = 'dark'
     },
     scales: {
       x: {
-        grid: { color: gridColor },
-        ticks: { color: tickColor, maxTicksLimit: 10 },
+        grid: { display: false },
+        border: { display: false },
+        ticks: {
+          color: tickColor,
+          maxTicksLimit: 10,
+          font: { family: 'DM Sans, sans-serif', size: 11 },
+        },
         title: {
           display: true,
           text: 'Trip Duration (Minutes)',
           color: tickColor,
-          font: { size: 11 },
+          font: { family: 'DM Sans, sans-serif', size: 11 },
         },
       },
       y: {
         grid: { color: gridColor },
+        border: { display: false },
         ticks: {
           color: tickColor,
+          font: { family: 'DM Sans, sans-serif', size: 11 },
           callback: (val) => `${val}%`,
         },
         title: {
           display: true,
           text: 'Likelihood',
           color: tickColor,
-          font: { size: 11 },
+          font: { family: 'DM Sans, sans-serif', size: 11 },
         },
       },
     },
