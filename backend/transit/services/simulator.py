@@ -703,7 +703,6 @@ class MonteCarloEngine:
             total_transfer_wait_min = 0.0
             route_has_surge_warning = False
             initial_wait_samples = np.zeros(self.iterations)
-            route_geometry: List[List[float]] = []
 
             for i, seg in enumerate(path):
                 # Add first-leg pickup/boarding wait OR mid-trip mode-switch transfer wait
@@ -757,12 +756,6 @@ class MonteCarloEngine:
                 seg_p50 = float(np.percentile(samples, 50))
                 seg_p95 = float(np.percentile(samples, 95))
                 total_distance_km += seg.distance_km
-
-                if seg.route_geometry:
-                    route_geometry.extend(seg.route_geometry)
-                else:
-                    route_geometry.append([seg.origin.latitude, seg.origin.longitude])
-                    route_geometry.append([seg.destination.latitude, seg.destination.longitude])
 
                 legs_summary.append(
                     {
@@ -870,7 +863,6 @@ class MonteCarloEngine:
                     "departure_advice": departure_advice,
                     "minutes_until_recommended_departure": round(mins_to_depart, 1),
                     "legs": legs_summary,
-                    "geometry": route_geometry,
                 }
             )
 
@@ -901,7 +893,6 @@ class MonteCarloEngine:
             pv_path: Optional[List[CorridorSegment]] = None
             pv_samples_base: Optional[np.ndarray] = None
             pv_distance_km: float = 0.0
-            pv_geometry: List[List[float]] = []
             pv_weather_delay: float = 0.0
             pv_alert_delay: float = 0.0
             pv_dep_status: str = "OPTIMAL_WINDOW"
@@ -915,7 +906,6 @@ class MonteCarloEngine:
                 # Personal vehicle has ZERO waiting time (subtract cab pickup wait!)
                 pv_samples_base = np.clip(raw_route_arrays[cab_idx] - raw_initial_wait_arrays[cab_idx], 1.0, 360.0)
                 pv_distance_km = base_cab["total_distance_km"]
-                pv_geometry = base_cab["geometry"]
                 pv_weather_delay = base_cab["weather_delay_min"]
                 pv_alert_delay = base_cab["alert_delay_min"]
                 pv_dep_status = base_cab["departure_status"]
@@ -979,11 +969,6 @@ class MonteCarloEngine:
                         pv_weather_mult = max(pv_weather_mult, round(1.0 + weather_factor * s.weather_sensitivity, 2))
                         pv_alert_mult = max(pv_alert_mult, round(a_mult, 2))
                         pv_active_alerts.extend(a_matched)
-                        if s.route_geometry:
-                            pv_geometry.extend(s.route_geometry)
-                        else:
-                            pv_geometry.append([s.origin.latitude, s.origin.longitude])
-                            pv_geometry.append([s.destination.latitude, s.destination.longitude])
 
                     pv_samples_base = np.clip(np.sum(np.vstack(seg_arrs), axis=0), 1.0, 360.0)
                     clear_base_p50 = float(np.percentile(np.sum(np.vstack(clear_arrs), axis=0), 50))
@@ -1094,7 +1079,6 @@ class MonteCarloEngine:
                     "has_surge_warning": False,
                     "late_probability_at_target_pct": round(100.0 - tol_pct, 1),
                     "departure_status": pv_dep_status,
-                    "geometry": pv_geometry,
                     "personal_variants": {
                         "car": car_var,
                         "bike": bike_var,
@@ -1109,24 +1093,11 @@ class MonteCarloEngine:
         bins = np.linspace(min_x, max_x, 36)
         bin_centers = [round(float((bins[i] + bins[i + 1]) / 2.0), 1) for i in range(len(bins) - 1)]
 
-        # Compute exact 5,000-run head-to-head race win rates & real replay samples
-        stacked_runs = np.vstack(raw_route_arrays)
-        race_winners = np.argmin(stacked_runs, axis=0)
-        sample_indices = np.linspace(0, self.iterations - 1, 12, dtype=int)
-        # Ensure at least one tail-risk spike run is included in the replay pool
-        worst_idx = int(np.argmax(np.max(stacked_runs, axis=0)))
-        sample_indices[-1] = worst_idx
-
         for idx, samples in enumerate(raw_route_arrays):
             hist_density, _ = np.histogram(samples, bins=bins, density=True)
             bin_width = bins[1] - bins[0]
             probs_pct = [round(float(d * bin_width * 100.0), 2) for d in hist_density]
             route_payloads[idx]["distribution_bins"] = probs_pct
-            route_payloads[idx]["win_rate_pct"] = round(float(np.mean(race_winners == idx) * 100.0), 1)
-            route_payloads[idx]["severe_tail_pct"] = round(
-                float(np.mean(samples > (route_payloads[idx]["p50_min"] + 15.0)) * 100.0), 1
-            )
-            route_payloads[idx]["sample_runs_min"] = [round(float(samples[si]), 1) for si in sample_indices]
 
         if priority_mode == "lowest_cost":
             # Exclude Personal Vehicle (toll-only, fuel excluded) from winning Lowest Cost priority;
@@ -1206,65 +1177,10 @@ class MonteCarloEngine:
 
         elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
 
-        # Build Side-by-Side Weather Sensitivity Matrix across Clear / Light Drizzle / Heavy Rain
-        weather_matrix = []
-        scenario_labels = [
-            ("clear", "Clear Skies"),
-            ("light_drizzle", "Light Drizzle"),
-            ("heavy_downpour", "Heavy Rain"),
-        ]
-        for w_key, w_label in scenario_labels:
-            w_factor = WEATHER_SEVERITY_FACTOR[w_key]
-            # Use deterministic seed per scenario matching simulate()
-            s_key = f"{origin.id}:{destination.id}:{start_ist.date()}:{time_bucket}:{w_key}:{risk_tolerance}:{self.iterations}"
-            s_int = int(hashlib.sha256(s_key.encode("utf-8")).hexdigest()[:12], 16) % (2**32)
-            local_rng = np.random.default_rng(s_int)
-            orig_rng = self.rng
-            self.rng = local_rng
-            row_routes = []
-            try:
-                for idx_c, (_, _, path) in enumerate(candidates):
-                    z_c = self.rng.standard_normal(self.iterations)
-                    seg_arrs = []
-                    for i_s, seg in enumerate(path):
-                        if i_s > 0 and path[i_s - 1].mode != seg.mode:
-                            seg_arrs.append(self._sample_transfer_wait(seg.mode))
-                        a_mult, _, _ = self._get_active_alert_multiplier(seg, active_alerts, now_ist=start_ist)
-                        seg_arrs.append(
-                            self._sample_segment_vectorized(seg, day_of_week, time_bucket, w_factor, a_mult, z_c)
-                        )
-                    tot_s = np.sum(np.vstack(seg_arrs), axis=0)
-                    r_p50 = round(float(np.percentile(tot_s, 50)), 1)
-                    r_p95 = round(float(np.percentile(tot_s, 95)), 1)
-                    r_title, _ = _build_route_title_and_steps(path, [{"mode": s.mode, "origin_name": s.origin.name, "destination_name": s.destination.name, "p50_min": 0} for s in path], start_ist)
-                    row_routes.append({
-                        "name": r_title,
-                        "p50_min": r_p50,
-                        "p95_min": r_p95,
-                    })
-            finally:
-                self.rng = orig_rng
-
-            # Keep only routes present in filtered route_payloads
-            kept_names = {r["name"] for r in route_payloads}
-            row_routes = [rr for rr in row_routes if rr["name"] in kept_names]
-            if row_routes:
-                best_rr = min(row_routes, key=lambda x: x["p50_min"])
-                worst_rr = max(row_routes, key=lambda x: x["p95_min"])
-                weather_matrix.append({
-                    "weather_key": w_key,
-                    "weather_label": w_label,
-                    "is_active": w_key == weather_scenario,
-                    "best_route_name": best_rr["name"],
-                    "saves_p95_min": round(max(0.0, worst_rr["p95_min"] - best_rr["p95_min"]), 1),
-                    "routes": row_routes,
-                })
-
         return {
             "timezone": "Asia/Kolkata (IST)",
             "priority_mode": priority_mode,
             "metro_operational": metro_open,
-            "weather_sensitivity_matrix": weather_matrix,
             "current_ist_iso": now_ist.isoformat(),
             "current_ist_display": now_ist.strftime("%d %b %Y, %I:%M:%S %p IST"),
             "planned_departure_iso": start_ist.isoformat(),

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Badge, Button, Form, Spinner } from 'react-bootstrap';
 import { Bot, Send, Sparkles } from 'lucide-react';
 import { askCommuteAI } from '../api/client';

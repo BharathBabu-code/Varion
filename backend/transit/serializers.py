@@ -1,7 +1,6 @@
 """DRF Serializers with strict input validation for Varion."""
 
 from django.conf import settings
-from django.utils import timezone
 from rest_framework import serializers
 
 from transit.models import DisruptionAlert, TransitNode

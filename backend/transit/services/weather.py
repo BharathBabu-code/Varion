@@ -17,7 +17,7 @@ OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
 
 
 def _classify_weather(precip_mm: float, weather_code: int) -> tuple[str, str]:
-    """Map precipitation (mm) and WMO weather code to TailRisk weather scenario + label."""
+    """Map precipitation (mm) and WMO weather code to Varion weather scenario + label."""
     # WMO codes: 51-57 drizzle, 61-67 rain, 80-82 showers, 95-99 thunderstorm
     if precip_mm >= 4.0 or weather_code in (65, 81, 82, 95, 96, 99):
         return "heavy_downpour", "Heavy Rain / Downpour"

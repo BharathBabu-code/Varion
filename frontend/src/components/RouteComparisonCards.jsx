@@ -1,4 +1,3 @@
-import React from 'react';
 import { Badge, Col, Row } from 'react-bootstrap';
 import { CheckCircle2, Clock, MapPin, ShieldAlert } from 'lucide-react';
 
