@@ -348,6 +348,9 @@ class MonteCarloEngine:
                     # Never chain consecutive road-hail rides (cab->cab, auto->auto, cab->auto, auto->cab)
                     if seg.mode in ("cab", "auto") and path and path[-1].mode in ("cab", "auto"):
                         continue
+                    # Never chain a long walk immediately after an auto/cab (prevents Auto->Walk backtracking)
+                    if seg.mode == "walk" and path and path[-1].mode in ("cab", "auto"):
+                        continue
                     if any(p.origin_id == seg.destination_id for p in path):
                         continue
                     weight = seg.base_duration_min

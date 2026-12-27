@@ -282,6 +282,7 @@ class Command(BaseCommand):
         add_seg("hsr-layout", "hebbal", "bus", 28.0, 75.0, 19.0, 70, 0.95, "BMTC 500D / 500A (HSR ↔ Hebbal)")
         add_seg("kalena-agrahara", "majestic", "bus", 15.0, 48.0, 13.0, 50, 0.9, "BMTC 365 / 365J / V-365 (Kalena Agrahara ↔ Majestic)")
         add_seg("jayadeva-hospital", "majestic", "bus", 10.5, 36.0, 11.0, 40, 0.9, "BMTC 365 / G-4 / 366 (Jayadeva ↔ Majestic)")
+        add_seg("jayadeva-hospital", "silk-board", "bus", 3.0, 12.0, 4.0, 15, 0.95, "BMTC 500D / 500CA / 360 (Jayadeva ↔ Silk Board)")
         add_seg("kalena-agrahara", "jayadeva-hospital", "bus", 6.2, 22.0, 7.0, 25, 0.85, "BMTC 365 / 365J / 366 (Kalena Agrahara ↔ Jayadeva)")
         add_seg("electronic-city", "silk-board", "bus", 9.5, 30.0, 9.5, 35, 0.9, "BMTC 356 / 356C / 356CW / 600F (E-City ↔ Silk Board)")
         add_seg("electronic-city", "koramangala", "bus", 13.0, 42.0, 12.0, 45, 0.9, "BMTC 356CW / 342F (E-City ↔ Koramangala)")
