@@ -202,6 +202,21 @@ npm run build
 
 ---
 
+## Project Status & Before Production Deployment
+
+Varion is currently a **functional local MVP / portfolio project** and is **not yet fully hardened for public, industry-grade production**. Default settings are intentionally tuned so anyone can clone the repo and run it locally out of the box.
+
+Before deploying this publicly, apply the following changes via environment variables and server setup:
+
+- **Turn off debug mode:** Set `DJANGO_DEBUG=False` in your production environment.
+- **Set a strong secret key:** Provide a long, random `DJANGO_SECRET_KEY` (the dev fallback key is ephemeral and only used when `DEBUG=True`).
+- **Restrict hosts & origins:** Configure `DJANGO_ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`, and `CSRF_TRUSTED_ORIGINS` to your real domain(s).
+- **Use a production WSGI server:** Serve Django with `gunicorn` (or similar) instead of `manage.py runserver`.
+- **Switch to PostgreSQL:** Set `DATABASE_URL` to a managed PostgreSQL instance instead of local SQLite for concurrent multi-user writes (and configure Redis/Celery if running scheduled background tasks).
+- **Add auth or disable write/AI endpoints:** User login/admin permissions are not enabled yet. For a public demo, either add authentication/authorization or disable alert ingestion/voting and leave LLM API keys blank (so it runs on the free deterministic fallback).
+
+---
+
 ## Advisory Notice
 
 Travel times, schedules, and fare figures (anchored to BMRCL, BMTC Vayu Vajra, Bengaluru Urban RTA, Karnataka Transport Department, and NHAI December 2026 baselines) are **statistical estimates** and may vary with live traffic, weather, operator surge pricing, and unforeseen civic disruptions.
