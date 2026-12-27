@@ -643,10 +643,21 @@ export default function App() {
                       </span>
                     </div>
                     {weatherInfo && (
-                      <Badge bg="" className="zone-pill">
-                        {weatherInfo.is_forecast ? 'Forecast' : 'Live Weather'} ({simData.origin?.name}):{' '}
-                        {weatherInfo.condition_label} • {weatherInfo.temperature_c}°C ({weatherInfo.precipitation_mm} mm)
-                      </Badge>
+                      <div className="d-flex flex-wrap align-items-center gap-1 justify-content-end">
+                        <Badge bg="" className="zone-pill">
+                          {weatherInfo.is_forecast ? `At Start (${simData.planned_departure_display})` : 'At Start (Now)'}:{' '}
+                          {weatherInfo.condition_label} • {weatherInfo.temperature_c}°C ({weatherInfo.precipitation_mm} mm)
+                        </Badge>
+                        {weatherInfo.is_forecast && weatherInfo.live_condition_label && (
+                          <Badge
+                            bg=""
+                            className="zone-pill"
+                            style={{ opacity: 0.85 }}
+                          >
+                            Live Now ({simData.origin?.name}): {weatherInfo.live_condition_label} • {weatherInfo.live_temperature_c}°C
+                          </Badge>
+                        )}
+                      </div>
                     )}
                   </div>
 

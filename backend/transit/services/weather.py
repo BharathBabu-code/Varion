@@ -46,7 +46,7 @@ def fetch_region_weather(
     else:
         target_ist = target_time.astimezone(IST_TZ)
 
-    is_future = (target_ist - now_ist).total_seconds() > 45 * 60
+    is_future = (target_ist - now_ist).total_seconds() > 15 * 60
 
     try:
         validated_url, _ = validate_external_url(OPEN_METEO_URL)
@@ -66,6 +66,12 @@ def fetch_region_weather(
         resp.raise_for_status()
         data = resp.json()
 
+        current = data.get("current", {})
+        cur_temp_c = float(current.get("temperature_2m", 26.0))
+        cur_precip_mm = float(current.get("precipitation", 0.0))
+        cur_wcode = int(current.get("weather_code", 0))
+        cur_scenario, cur_label = _classify_weather(cur_precip_mm, cur_wcode)
+
         if is_future and "hourly" in data:
             hourly = data["hourly"]
             times = hourly.get("time", [])
@@ -83,21 +89,26 @@ def fetch_region_weather(
                 "condition_label": label,
                 "temperature_c": round(temp_c, 1),
                 "precipitation_mm": round(precip_mm, 1),
+                "live_time_ist": now_ist.strftime("%d %b, %I:%M %p IST"),
+                "live_weather_scenario": cur_scenario,
+                "live_condition_label": cur_label,
+                "live_temperature_c": round(cur_temp_c, 1),
+                "live_precipitation_mm": round(cur_precip_mm, 1),
             }
 
-        current = data.get("current", {})
-        temp_c = float(current.get("temperature_2m", 26.0))
-        precip_mm = float(current.get("precipitation", 0.0))
-        wcode = int(current.get("weather_code", 0))
-        scenario, label = _classify_weather(precip_mm, wcode)
         return {
             "source": "open-meteo-live",
             "is_forecast": False,
             "forecast_time_ist": now_ist.strftime("%d %b, %I:%M %p IST"),
-            "weather_scenario": scenario,
-            "condition_label": label,
-            "temperature_c": round(temp_c, 1),
-            "precipitation_mm": round(precip_mm, 1),
+            "weather_scenario": cur_scenario,
+            "condition_label": cur_label,
+            "temperature_c": round(cur_temp_c, 1),
+            "precipitation_mm": round(cur_precip_mm, 1),
+            "live_time_ist": now_ist.strftime("%d %b, %I:%M %p IST"),
+            "live_weather_scenario": cur_scenario,
+            "live_condition_label": cur_label,
+            "live_temperature_c": round(cur_temp_c, 1),
+            "live_precipitation_mm": round(cur_precip_mm, 1),
         }
     except (SSRFValidationError, Exception):
         return {
@@ -108,4 +119,9 @@ def fetch_region_weather(
             "condition_label": "Clear Skies (Offline Default)",
             "temperature_c": 25.0,
             "precipitation_mm": 0.0,
+            "live_time_ist": now_ist.strftime("%d %b, %I:%M %p IST"),
+            "live_weather_scenario": "clear",
+            "live_condition_label": "Clear Skies (Offline Default)",
+            "live_temperature_c": 25.0,
+            "live_precipitation_mm": 0.0,
         }
