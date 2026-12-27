@@ -207,7 +207,12 @@ export default function App() {
     const maxCost = Math.max(...routesCopy.map((r) => r.total_cost_inr || 0), 1);
     const maxTime = Math.max(...routesCopy.map((r) => r.p50_min || 0), 1);
 
-    const indices = routesCopy.map((_, i) => i);
+    let indices = routesCopy.map((_, i) => i);
+    if (newPriority === 'lowest_cost') {
+      // Exclude Personal Vehicle (toll-only, fuel excluded) from winning Lowest Cost priority
+      const nonPersonal = indices.filter((i) => !routesCopy[i].is_personal_vehicle);
+      if (nonPersonal.length > 0) indices = nonPersonal;
+    }
     indices.sort((a, b) => {
       const ra = routesCopy[a];
       const rb = routesCopy[b];
@@ -439,6 +444,11 @@ export default function App() {
                       </option>
                     ))}
                   </Form.Select>
+                  {originSlug && destinationSlug && originSlug === destinationSlug && (
+                    <Form.Text className="d-block mt-1 fw-semibold" style={{ color: 'var(--risk-high)', fontSize: '0.74rem' }}>
+                      Origin and destination must be different.
+                    </Form.Text>
+                  )}
                 </Form.Group>
 
                 <Form.Group>
@@ -638,6 +648,13 @@ export default function App() {
                         {weatherInfo.condition_label} • {weatherInfo.temperature_c}°C ({weatherInfo.precipitation_mm} mm)
                       </Badge>
                     )}
+                  </div>
+
+                  <div
+                    className="fw-bold text-heading-cc mb-2"
+                    style={{ fontSize: '1.15rem', letterSpacing: '-0.01em' }}
+                  >
+                    {simData.origin?.name} <span className="text-accent-cc mx-1">→</span> {simData.destination?.name}
                   </div>
 
                   <h2 className="h4 fw-bold text-heading-cc mb-2">

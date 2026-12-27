@@ -1129,8 +1129,13 @@ class MonteCarloEngine:
             route_payloads[idx]["sample_runs_min"] = [round(float(samples[si]), 1) for si in sample_indices]
 
         if priority_mode == "lowest_cost":
+            # Exclude Personal Vehicle (toll-only, fuel excluded) from winning Lowest Cost priority;
+            # it stays displayed, while the cheapest non-personal option is recommended.
+            eligible_indices = [
+                i for i, r in enumerate(route_payloads) if not r.get("is_personal_vehicle")
+            ] or list(range(len(route_payloads)))
             ranked_indices = sorted(
-                range(len(route_payloads)),
+                eligible_indices,
                 key=lambda i: (route_payloads[i]["total_cost_inr"], route_payloads[i]["p50_min"]),
             )
         elif priority_mode == "balanced":

@@ -194,7 +194,10 @@ class VarionTests(TestCase):
         self.assertEqual(cost_resp.status_code, status.HTTP_200_OK)
         routes = cost_resp.json()["routes"]
         rec = next(r for r in routes if r["is_recommended"])
-        self.assertEqual(rec["total_cost_inr"], min(r["total_cost_inr"] for r in routes))
+        non_personal = [r for r in routes if not r.get("is_personal_vehicle")]
+        self.assertFalse(rec.get("is_personal_vehicle", False))
+        self.assertEqual(rec["total_cost_inr"], min(r["total_cost_inr"] for r in non_personal))
+        self.assertTrue(any(r.get("is_personal_vehicle") for r in routes))
         self.assertTrue(rec["mode_steps_summary"].startswith("1. "))
 
     def test_late_start_time_warning_and_auto_weather(self):
