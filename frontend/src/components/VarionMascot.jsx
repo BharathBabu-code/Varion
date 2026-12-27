@@ -1,24 +1,20 @@
 import React, { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 
-function getFunDressTip(weatherScenario, tempC, isForecast) {
+function getFunDressTip(weatherScenario, tempC, startDisplay) {
   if (weatherScenario === 'heavy_downpour') {
-    return isForecast
-      ? 'Heavy rain expected at start! Pack a raincoat or sturdy umbrella so you don’t get drenched ☔🧥'
-      : 'Heavy rain alert! Wear a raincoat or grab a sturdy umbrella if you don’t want to get drenched ☔🧥';
+    return `Heavy rain expected at your start time (${startDisplay}) — pack a raincoat or sturdy umbrella if you don’t want to get drenched ☔🧥`;
   }
   if (weatherScenario === 'light_drizzle') {
-    return isForecast
-      ? 'Light drizzle expected when you leave — keep an umbrella handy & skip white sneakers 🌂'
-      : 'Light drizzle outside — keep an umbrella handy & skip white sneakers 🌂';
+    return `Light drizzle expected at your start time (${startDisplay}) — keep an umbrella handy & skip white sneakers 🌂`;
   }
   if (typeof tempC === 'number' && tempC >= 29) {
-    return 'Toasty at start time! Light clothes, sunglasses & a water bottle recommended 😎💧';
+    return `It’ll be toasty at your start time (${startDisplay}) — light clothes, sunglasses & a water bottle recommended 😎💧`;
   }
   if (typeof tempC === 'number' && tempC <= 19) {
-    return 'Chilly Bengaluru breeze at your start time! Toss on a light hoodie or jacket 🧥';
+    return `Chilly Bengaluru breeze at your start time (${startDisplay}) — toss on a light hoodie or jacket 🧥`;
   }
-  return 'Pleasant skies at your start time — comfy outfit & no umbrella needed! ✨';
+  return `Pleasant skies expected at your start time (${startDisplay}) — comfy outfit & no umbrella needed! ✨`;
 }
 
 export default function VarionMascot({ simData, onOpenChat }) {
@@ -47,7 +43,7 @@ export default function VarionMascot({ simData, onOpenChat }) {
 
   if (!simData || !recommendedRoute) return null;
 
-  const dressTip = getFunDressTip(weatherScenario, tempC, isForecast);
+  const dressTip = getFunDressTip(weatherScenario, tempC, startDisplay);
   const tempLabel = typeof tempC === 'number' ? `${tempC.toFixed(1)}°C` : 'mild';
 
   return (

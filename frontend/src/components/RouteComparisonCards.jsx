@@ -157,7 +157,12 @@ export default function RouteComparisonCards({
                     <div
                       className="metric-value fs-5"
                       style={{
-                        color: route.is_recommended ? 'var(--risk-low)' : 'var(--risk-high)',
+                        color:
+                          Math.round(route.p95_min - route.p50_min) <= 10
+                            ? 'var(--risk-low)'
+                            : Math.round(route.p95_min - route.p50_min) <= 20
+                            ? 'var(--risk-med)'
+                            : 'var(--risk-high)',
                       }}
                     >
                       {Math.round(route.p95_min)}m
